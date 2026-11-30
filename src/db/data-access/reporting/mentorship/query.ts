@@ -4,7 +4,6 @@ import {
   RawMentorTotalsRow,
   RawAvailabilityRow,
   RawSessionsRow,
-  RawFeedbackRow,
   RawMentorRankingRow
 } from "@/src/types/Reporting/raw-rows.reporting-types"
 import { RANKING_LIMIT } from "../constants"
@@ -77,13 +76,6 @@ export async function GetMentorSessionTotalsRaw(): Promise<RawSessionsRow> {
     ) completed
   `)
   return rows[0] as unknown as RawSessionsRow
-}
-
-export async function GetMentorFeedbackTotalsRaw(): Promise<RawFeedbackRow> {
-  const rows = await db.execute(sql`
-    select count(*) as total from mentorship_feedback
-  `)
-  return rows[0] as unknown as RawFeedbackRow
 }
 
 /**
