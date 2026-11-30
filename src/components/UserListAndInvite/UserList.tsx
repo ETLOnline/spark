@@ -420,6 +420,13 @@ export default function ChannelUserList({
     return false
   }
 
+  // Platform-wide persona (Student, Faculty, Mentor, Industry Partner, ...),
+  // as opposed to cu.role which is the role within this entity.
+  const getGlobalRoleNames = (user: SelectUser) =>
+    (user.roles ?? [])
+      .filter((ur) => ur.role?.role_type === "GLOBAL")
+      .map((ur) => ur.role!.name)
+
   const showActions = isScopedAdminFn(authUser || undefined) || isSuperAdmin
   const mobileGridCols = showActions
     ? "grid-cols-[1fr_auto_auto]"
@@ -488,11 +495,14 @@ export default function ChannelUserList({
             <div
               className={`hidden md:grid ${mobileGridCols} md:grid-cols-12 px-4 py-3 bg-muted font-medium border-b w-full`}
             >
-              <div className={showActions ? "md:col-span-4" : "md:col-span-5"}>
+              <div className={showActions ? "md:col-span-3" : "md:col-span-4"}>
                 User
               </div>
-              <div className="hidden md:block md:col-span-4">Email</div>
-              <div className="md:col-span-3 text-center md:text-left">Role</div>
+              <div className="hidden md:block md:col-span-3">Email</div>
+              <div className="hidden md:block md:col-span-2">Global Role</div>
+              <div className="md:col-span-3 text-center md:text-left">
+                Scope Role
+              </div>
               {showActions && (
                 <div className="md:col-span-1 text-center">Actions</div>
               )}
@@ -503,6 +513,7 @@ export default function ChannelUserList({
               {filteredUsers.map((cu) => {
                 const user = cu.user
                 if (!user) return null
+                const globalRoles = getGlobalRoleNames(user)
                 return (
                   <div
                     key={user.unique_id}
@@ -510,7 +521,7 @@ export default function ChannelUserList({
                   >
                     {/* User Info */}
                     <div
-                      className={`flex items-center gap-3 min-w-0 ${showActions ? "md:col-span-4" : "md:col-span-5"}`}
+                      className={`flex items-center gap-3 min-w-0 ${showActions ? "md:col-span-3" : "md:col-span-4"}`}
                     >
                       <Avatar className="h-9 w-9 md:h-10 md:w-10 shrink-0">
                         <AvatarImage
@@ -532,15 +543,39 @@ export default function ChannelUserList({
                         <div className="text-xs text-muted-foreground md:hidden truncate">
                           {user.email}
                         </div>
+                        <div className="text-xs text-muted-foreground md:hidden truncate">
+                          Global Role:{" "}
+                          {globalRoles.length > 0
+                            ? globalRoles.join(", ")
+                            : "—"}
+                        </div>
                       </div>
                     </div>
 
                     {/* Email (Desktop Only) */}
-                    <div className="hidden md:block md:col-span-4 text-xs lg:text-sm text-muted-foreground truncate pr-2">
+                    <div className="hidden md:block md:col-span-3 text-xs lg:text-sm text-muted-foreground truncate pr-2">
                       {user.email}
                     </div>
 
-                    {/* Role */}
+                    {/* Global Role (Desktop Only) */}
+                    <div className="hidden md:flex md:col-span-2 flex-wrap items-center gap-1 min-w-0 pr-2">
+                      {globalRoles.length > 0 ? (
+                        globalRoles.map((name) => (
+                          <Badge
+                            key={name}
+                            variant="secondary"
+                            className="text-[10px] sm:text-xs truncate max-w-full"
+                            title={name}
+                          >
+                            {name}
+                          </Badge>
+                        ))
+                      ) : (
+                        <span className="text-muted-foreground text-xs">—</span>
+                      )}
+                    </div>
+
+                    {/* Scope Role */}
                     <div className="md:col-span-3 flex flex-col items-end md:items-start justify-center gap-1 min-w-0 shrink-0">
                       <Badge
                         className="capitalize text-[10px] sm:text-xs text-center truncate max-w-[80px] sm:max-w-full"
