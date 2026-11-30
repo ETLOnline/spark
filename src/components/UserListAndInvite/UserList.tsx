@@ -79,7 +79,11 @@ import { usePermissionChecker } from "@/src/hooks/usePermissionChecker"
 import { updateUserRoleForEntityAction } from "@/src/server-actions/UserRoles/UserRole"
 import { CommunityDetailData } from "@/src/db/data-access/communities/query"
 import { DetachCommunityUserAction } from "@/src/server-actions/Community/Community"
-import { getSpaceBasePath, getSpacesListPath } from "@/src/utils/helpers"
+import {
+  getSpaceBasePath,
+  getSpacesListPath,
+  getUserRole
+} from "@/src/utils/helpers"
 
 interface Props {
   entityType: "channel" | "space" | "community"
@@ -420,13 +424,6 @@ export default function ChannelUserList({
     return false
   }
 
-  // Platform-wide persona (Student, Faculty, Mentor, Industry Partner, ...),
-  // as opposed to cu.role which is the role within this entity.
-  const getGlobalRoleNames = (user: SelectUser) =>
-    (user.roles ?? [])
-      .filter((ur) => ur.role?.role_type === "GLOBAL")
-      .map((ur) => ur.role!.name)
-
   const showActions = isScopedAdminFn(authUser || undefined) || isSuperAdmin
   const mobileGridCols = showActions
     ? "grid-cols-[1fr_auto_auto]"
@@ -513,7 +510,8 @@ export default function ChannelUserList({
               {filteredUsers.map((cu) => {
                 const user = cu.user
                 if (!user) return null
-                const globalRoles = getGlobalRoleNames(user)
+                // getUserRole pads non-matching roles with "", so drop those
+                const globalRoles = (getUserRole(user) ?? []).filter(Boolean)
                 return (
                   <div
                     key={user.unique_id}
