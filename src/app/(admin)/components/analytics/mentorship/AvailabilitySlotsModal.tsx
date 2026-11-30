@@ -95,7 +95,7 @@ function MentorAvailabilityRow({
           <CollapsibleContent className="mt-2 flex flex-col gap-1.5 rounded-md bg-muted/40 p-2">
             {rest.map((slot) => (
               <div
-                key={slot.id}
+                key={`${slot.id}-${slot.date}`}
                 className="flex items-center gap-1.5 text-xs text-muted-foreground"
               >
                 <Clock className="w-3.5 h-3.5 flex-shrink-0" />
