@@ -132,8 +132,6 @@ export type RawMentorTotalsRow = RawNumeric<
   Pick<MentorshipReport, "total" | "active" | "verified">
 >
 
-export type RawAvailabilityRow = RawNumeric<MentorshipReport["availability"]>
-
 export type RawSessionsRow = RawNumeric<MentorshipReport["sessions"]>
 
 export type RawFeedbackRow = RawNumeric<MentorshipReport["feedback"]>
