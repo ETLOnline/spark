@@ -24,11 +24,11 @@ import {
 } from "@/src/db/data-access/reporting/communities/query"
 import {
   GetMentorTotalsRaw,
-  GetMentorAvailabilityTotalsRaw,
   GetMentorSessionTotalsRaw,
   GetMentorFeedbackTotalsRaw,
   GetMentorRankingRaw
 } from "@/src/db/data-access/reporting/mentorship/query"
+import { GetAvailabilityTotalSlotsCount } from "@/src/server-actions/Mentor/MentorActions"
 import {
   GetPostTotalRaw,
   GetPostsByTypeRaw,
@@ -388,10 +388,10 @@ export const GetMentorshipReportModuleAction = CreateServerAction(
   false,
   async () => {
     try {
-      const [totals, availability, sessions, feedback, rankingRows] =
+      const [totals, totalSlots, sessions, feedback, rankingRows] =
         await Promise.all([
           GetMentorTotalsRaw(),
-          GetMentorAvailabilityTotalsRaw(),
+          GetAvailabilityTotalSlotsCount(),
           GetMentorSessionTotalsRaw(),
           GetMentorFeedbackTotalsRaw(),
           GetMentorRankingRaw()
@@ -402,7 +402,7 @@ export const GetMentorshipReportModuleAction = CreateServerAction(
         active: Number(totals.active),
         verified: Number(totals.verified),
         availability: {
-          total_slots: Number(availability.total_slots)
+          total_slots: totalSlots
         },
         sessions: {
           total: Number(sessions.total),
