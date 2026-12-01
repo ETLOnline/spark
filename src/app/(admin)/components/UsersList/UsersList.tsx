@@ -208,6 +208,8 @@ export function UsersList({
                 <TableHead>User</TableHead>
                 <TableHead>Email</TableHead>
                 <TableHead>Role</TableHead>
+                <TableHead>Institute</TableHead>
+                <TableHead>Company</TableHead>
                 <TableHead>Last active</TableHead>
                 <TableHead>Verification</TableHead>
                 <TableHead>LinkedIn</TableHead>
@@ -217,7 +219,7 @@ export function UsersList({
             <TableBody>
               {loading ? (
                 <TableRow>
-                  <TableCell colSpan={7} className="py-10 text-center">
+                  <TableCell colSpan={9} className="py-10 text-center">
                     <div className="flex justify-center">
                       <Loader size={LoaderSizes.lg} />
                     </div>
@@ -226,7 +228,7 @@ export function UsersList({
               ) : users.length === 0 ? (
                 <TableRow>
                   <TableCell
-                    colSpan={7}
+                    colSpan={9}
                     className="py-10 text-center text-sm text-muted-foreground"
                   >
                     No users match these filters.
@@ -252,6 +254,20 @@ export function UsersList({
                         <span className="whitespace-nowrap">
                           {getUserRole(user)?.filter(Boolean).join(", ") || "—"}
                         </span>
+                      </TableCell>
+                      {/* profile.institute, from the Education step of profile completion */}
+                      <TableCell
+                        className="max-w-[12rem] truncate"
+                        title={user.profile?.institute ?? undefined}
+                      >
+                        {user.profile?.institute?.trim() || "—"}
+                      </TableCell>
+                      {/* profile.company, entered by mentors (title + company) */}
+                      <TableCell
+                        className="max-w-[12rem] truncate"
+                        title={user.profile?.company ?? undefined}
+                      >
+                        {user.profile?.company?.trim() || "—"}
                       </TableCell>
                       <TableCell className="whitespace-nowrap">
                         {user.lastActive ? (
