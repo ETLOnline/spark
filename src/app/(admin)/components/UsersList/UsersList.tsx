@@ -72,12 +72,18 @@ type UsersListProps = {
   role?: string
   // the "Incomplete Persona" chip: users who haven't picked a persona yet
   incompletePersona?: boolean
+  // the Completed profiles card: only users who completed their profile
+  profileCompleted?: boolean
 }
 
 // Admin list of every user with verification filter, search and disable/enable. The role
 // filter comes from the role chips at the top of the page.
 // Data is fetched live (GetAdminUsersAction), filtered and paginated on the server.
-export function UsersList({ role, incompletePersona }: UsersListProps) {
+export function UsersList({
+  role,
+  incompletePersona,
+  profileCompleted
+}: UsersListProps) {
   const { toast } = useToast()
   const [users, setUsers] = useState<UsersListUser[]>([])
   const [pagination, setPagination] = useState<PaginationType>()
@@ -91,16 +97,17 @@ export function UsersList({ role, incompletePersona }: UsersListProps) {
   const [loading, , , getUsers] = useServerAction(GetAdminUsersAction)
   const [toggling, , , setUserDisabled] = useServerAction(SetUserDisabledAction)
 
-  // a new role from the page's chips starts again from page 1
+  // a new role chip or card filter starts again from page 1
   useEffect(() => {
     setPage(1)
-  }, [role, incompletePersona])
+  }, [role, incompletePersona, profileCompleted])
 
   useEffect(() => {
     const fetchUsers = async () => {
       const res = await getUsers({
         role,
         incompletePersona,
+        profileCompleted,
         verified:
           verification === "all" ? undefined : verification === "verified",
         search: debouncedSearch,
@@ -113,7 +120,14 @@ export function UsersList({ role, incompletePersona }: UsersListProps) {
       }
     }
     fetchUsers()
-  }, [role, incompletePersona, verification, debouncedSearch, page])
+  }, [
+    role,
+    incompletePersona,
+    profileCompleted,
+    verification,
+    debouncedSearch,
+    page
+  ])
 
   const total = pagination?.total ?? 0
   const totalPages = pagination?.totalPages ?? 1
