@@ -1363,7 +1363,8 @@ export async function GetSessionById(sessionId: number) {
     where: eq(sessionRequestsTable.id, sessionId),
     with: {
       mentor: { with: { profile: true } },
-      mentee: true
+      mentee: true,
+      space: { with: { channel: true } }
     }
   })
   if (!session || !session.mentor || !session.mentee) return null
@@ -1371,6 +1372,43 @@ export async function GetSessionById(sessionId: number) {
   const feedback = await db.query.mentorshipFeedbackTable.findMany({
     where: eq(mentorshipFeedbackTable.session_request_id, sessionId)
   })
+
+  // Sessions accepted before space_id was saved have no linked space; fall
+  // back to the shared mentor-owned space the mentee belongs to — same
+  // resolution the profile engagements use (GetEngagementsAction).
+  let space: SpaceBasic | null = session.space
+  let spaceChannelSlug: string | null =
+    session.space?.channel?.channel_slug ?? null
+  if (!space) {
+    const fallback = await GetSharedSpacesForSessions([
+      {
+        sessionId: session.id,
+        mentorId: session.mentor_id,
+        menteeId: session.mentee_id
+      }
+    ])
+    space = fallback[session.id] ?? null
+    spaceChannelSlug = null // fallback only returns independent spaces
+  }
+
+  // Archived if this row was archived (legacy rows carry the flag without a
+  // space_id), or the space's owner mentor archived it on *any* row linked
+  // to it — same rule as GetEngagementsForUser / spaces excludeArchived.
+  let isSpaceArchived = !!session.is_space_archived
+  if (space && !isSpaceArchived) {
+    const [archivedRow] = await db
+      .select({ id: sessionRequestsTable.id })
+      .from(sessionRequestsTable)
+      .where(
+        and(
+          eq(sessionRequestsTable.space_id, space.id),
+          eq(sessionRequestsTable.mentor_id, space.created_by),
+          eq(sessionRequestsTable.is_space_archived, true)
+        )
+      )
+      .limit(1)
+    isSpaceArchived = !!archivedRow
+  }
 
   const mentorConfirmed = !!(
     session.attendee_confirmations as Record<string, string> | null
@@ -1391,6 +1429,9 @@ export async function GetSessionById(sessionId: number) {
     session,
     mentor: session.mentor,
     mentee: session.mentee,
+    space,
+    spaceChannelSlug,
+    isSpaceArchived,
     status,
     feedback
   }

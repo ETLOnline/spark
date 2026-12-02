@@ -83,6 +83,13 @@ export interface SessionDetail extends SessionListItem {
   mentorProfessionalTitle: string | null
   mentorCompany: string | null
   mentorSessionsCompleted: number
+  /** Mentorship space linked to the session; null when none is linked. */
+  space: {
+    id: string
+    name: string
+    href: string
+    isArchived: boolean
+  } | null
   feedback: {
     mentorToMentee: SessionFeedbackEntry | null
     menteeToMentor: SessionFeedbackEntry | null

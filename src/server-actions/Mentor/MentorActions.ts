@@ -81,6 +81,7 @@ import { MIN_DURATION_MINS, toMins } from "@/src/utils/time"
 import { SendSystemNotification } from "@/src/services/system-notification/SystemNotification.utils"
 import { sendPushNotification } from "@/src/services/notifications/PushNotification.utils"
 import { createAbsoluteUrl } from "@/src/utils/clientHelper"
+import { getSpaceBasePath } from "@/src/utils/helpers"
 import {
   createSessionRequestEmailNotification,
   createSessionResponseEmailNotification
@@ -1358,7 +1359,16 @@ export const GetSessionDetailsAction = CreateServerAction(
       const result = await GetSessionById(sessionId)
       if (!result) return { success: false, error: "Session not found" }
 
-      const { session, mentor, mentee, status, feedback } = result
+      const {
+        session,
+        mentor,
+        mentee,
+        space,
+        spaceChannelSlug,
+        isSpaceArchived,
+        status,
+        feedback
+      } = result
 
       const mentorToMentee = feedback.find(
         (f) => f.submitted_by === session.mentor_id
@@ -1391,6 +1401,14 @@ export const GetSessionDetailsAction = CreateServerAction(
         mentorProfessionalTitle: mentor.profile?.professional_title ?? null,
         mentorCompany: mentor.profile?.company ?? null,
         mentorSessionsCompleted: mentor.profile?.total_completed_sessions ?? 0,
+        space: space
+          ? {
+              id: space.id,
+              name: space.space_name,
+              href: getSpaceBasePath(spaceChannelSlug, space.space_slug),
+              isArchived: isSpaceArchived
+            }
+          : null,
         ratings: {
           mentor: mentorToMentee?.rating ?? null,
           mentee: menteeToMentor?.rating ?? null
