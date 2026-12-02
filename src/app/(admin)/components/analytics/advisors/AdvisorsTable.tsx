@@ -2,12 +2,14 @@
 
 import { useEffect } from "react"
 import Link from "next/link"
+import { Download } from "lucide-react"
 import {
   Card,
   CardDescription,
   CardHeader,
   CardTitle
 } from "@/src/components/ui/card"
+import { Button } from "@/src/components/ui/button"
 import {
   Table,
   TableBody,
@@ -29,11 +31,15 @@ import {
   emptyPage,
   toExternalUrl
 } from "./constants"
-import { GetAdminAdvisorsListAction } from "@/src/server-actions/Advisors/AdminAdvisors"
+import {
+  GetAdminAdvisorsExportAction,
+  GetAdminAdvisorsListAction
+} from "@/src/server-actions/Advisors/AdminAdvisors"
 import {
   AdminAdvisorRow,
   AdvisorFilter
 } from "@/src/types/Advisors/AdminAdvisors"
+import { downloadCsv } from "../csv"
 
 interface AdvisorsTableProps {
   /** Selected by the Total / Active / Verified KPI card above. */
@@ -47,10 +53,37 @@ export function AdvisorsTable({ filter, search, page }: AdvisorsTableProps) {
   const [isFetching, result, fetchError, getAdvisors] = useServerAction(
     GetAdminAdvisorsListAction
   )
+  const [isExporting, , , getAdvisorsForExport] = useServerAction(
+    GetAdminAdvisorsExportAction
+  )
 
   useEffect(() => {
     getAdvisors({ filter, search, page, limit: ADVISOR_PAGE_SIZE })
   }, [filter, search, page])
+
+  const exportCsv = async () => {
+    const res = await getAdvisorsForExport({ filter, search })
+    if (!res?.success || !res.data) return
+    downloadCsv(
+      `advisors-${new Date().toISOString().slice(0, 10)}.csv`,
+      [
+        "Name",
+        "Email",
+        "LinkedIn URL",
+        "Domain",
+        "Active projects",
+        "Completed projects"
+      ],
+      res.data.map((a) => [
+        a.name,
+        a.email,
+        a.linkedinUrl ?? "",
+        a.domains.join("; "),
+        a.activeProjects,
+        a.completedProjects
+      ])
+    )
+  }
 
   // `result` is null until the first response arrives.
   const loading = isFetching || (!result && !fetchError)
@@ -71,10 +104,22 @@ export function AdvisorsTable({ filter, search, page }: AdvisorsTableProps) {
             {ADVISOR_FILTER_DESCRIPTIONS[filter]}
           </CardDescription>
         </div>
-        <UrlSearchInput
-          label="Search advisors"
-          placeholder="Search name or email"
-        />
+        <div className="flex items-center gap-2">
+          <UrlSearchInput
+            label="Search advisors"
+            placeholder="Search name or email"
+          />
+          <Button
+            variant="outline"
+            size="sm"
+            className="gap-1.5"
+            onClick={exportCsv}
+            disabled={isExporting || pagination.total === 0}
+          >
+            <Download className="w-3.5 h-3.5" />
+            Export CSV
+          </Button>
+        </div>
       </CardHeader>
 
       <Table className="min-w-[56rem]">

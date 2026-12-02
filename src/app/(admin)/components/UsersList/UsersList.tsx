@@ -4,7 +4,7 @@ import { useEffect, useState } from "react"
 import Link from "next/link"
 import moment from "moment"
 import { useDebounce } from "use-debounce"
-import { Search } from "lucide-react"
+import { Download, Search } from "lucide-react"
 import { Button } from "@/src/components/ui/button"
 import { Badge } from "@/src/components/ui/badge"
 import { Input } from "@/src/components/ui/input"
@@ -45,6 +45,7 @@ import {
 import { useServerAction } from "@/src/hooks/useServerAction"
 import {
   GetAdminUsersAction,
+  GetAdminUsersExportAction,
   SetUserDisabledAction
 } from "@/src/server-actions/Admin/AdminUsers"
 import { SelectUser } from "@/src/db/schema"
@@ -54,6 +55,7 @@ import {
   USER_VERIFICATION_OPTIONS,
   UserVerification
 } from "./usersListData"
+import { downloadCsv } from "../analytics/csv"
 
 const PAGE_SIZE = 10
 
@@ -90,6 +92,9 @@ export function UsersList({ role, incompletePersona }: UsersListProps) {
 
   const [loading, , , getUsers] = useServerAction(GetAdminUsersAction)
   const [toggling, , , setUserDisabled] = useServerAction(SetUserDisabledAction)
+  const [exporting, , , getUsersForExport] = useServerAction(
+    GetAdminUsersExportAction
+  )
 
   // a new role from the page's chips starts again from page 1
   useEffect(() => {
@@ -114,6 +119,40 @@ export function UsersList({ role, incompletePersona }: UsersListProps) {
     }
     fetchUsers()
   }, [role, incompletePersona, verification, debouncedSearch, page])
+
+  const exportCsv = async () => {
+    const res = await getUsersForExport({
+      role,
+      incompletePersona,
+      verified:
+        verification === "all" ? undefined : verification === "verified",
+      search: debouncedSearch
+    })
+    if (!res?.success || !res.data) return
+    downloadCsv(
+      `users-${new Date().toISOString().slice(0, 10)}.csv`,
+      [
+        "Name",
+        "Email",
+        "Role",
+        "Last active",
+        "Verification",
+        "LinkedIn",
+        "Disabled"
+      ],
+      res.data.map((user) => [
+        FormatUserName(user.first_name, user.last_name),
+        user.email,
+        getUserRole(user)?.filter(Boolean).join("; ") || "",
+        user.lastActive
+          ? moment(user.lastActive).format("MMM D, YYYY")
+          : "Never",
+        getVerification(user) === "verified" ? "Verified" : "Unverified",
+        user.profile?.linkedin_url ?? "",
+        user.disabled ? "Yes" : "No"
+      ])
+    )
+  }
 
   const total = pagination?.total ?? 0
   const totalPages = pagination?.totalPages ?? 1
@@ -174,15 +213,28 @@ export function UsersList({ role, incompletePersona }: UsersListProps) {
               className="pl-9"
             />
           </div>
-          <Tabs value={verification} onValueChange={changeVerification}>
-            <TabsList className="w-full justify-start overflow-x-auto md:w-auto">
-              {USER_VERIFICATION_OPTIONS.map((o) => (
-                <TabsTrigger key={o.value} value={o.value}>
-                  {o.label}
-                </TabsTrigger>
-              ))}
-            </TabsList>
-          </Tabs>
+          <div className="flex items-center gap-2">
+            <Tabs value={verification} onValueChange={changeVerification}>
+              <TabsList className="w-full justify-start overflow-x-auto md:w-auto">
+                {USER_VERIFICATION_OPTIONS.map((o) => (
+                  <TabsTrigger key={o.value} value={o.value}>
+                    {o.label}
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+            </Tabs>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="gap-1.5 flex-shrink-0"
+              onClick={exportCsv}
+              disabled={exporting || total === 0}
+            >
+              <Download className="w-3.5 h-3.5" />
+              Export CSV
+            </Button>
+          </div>
         </div>
       </CardHeader>
 

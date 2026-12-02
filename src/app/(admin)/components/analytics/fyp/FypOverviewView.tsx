@@ -3,7 +3,8 @@
 import { useEffect, useState } from "react"
 import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
-import { buttonVariants } from "@/src/components/ui/button"
+import { Download } from "lucide-react"
+import { Button, buttonVariants } from "@/src/components/ui/button"
 import { Card, CardContent } from "@/src/components/ui/card"
 import {
   Select,
@@ -35,6 +36,7 @@ import type {
 } from "@/src/types/Fyp/Fyp"
 import { AnalyticsPage, SnapshotLoading } from "../AnalyticsPage"
 import { KpiCard } from "../KpiCard"
+import { downloadCsv } from "../csv"
 
 const ALL = "all"
 
@@ -69,6 +71,39 @@ export default function FypOverviewView() {
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [academicYear])
+
+  const exportCsv = () => {
+    downloadCsv(
+      `fyp-universities-${new Date().toISOString().slice(0, 10)}.csv`,
+      [
+        "University",
+        "Running FYPs",
+        "Completed FYPs",
+        "Students engaged",
+        "Advisors"
+      ],
+      [
+        ...universities.map((u) => [
+          u.title,
+          u.runningCount,
+          u.completedCount,
+          u.studentsEngaged,
+          u.advisorsCount
+        ]),
+        ...(stats
+          ? [
+              [
+                "All universities",
+                stats.runningCount,
+                stats.completedCount,
+                stats.studentsEngaged,
+                stats.advisorsCount
+              ]
+            ]
+          : [])
+      ]
+    )
+  }
 
   const setAcademicYear = (value: string) => {
     const params = new URLSearchParams(searchParams.toString())
@@ -131,10 +166,22 @@ export default function FypOverviewView() {
 
       <Card>
         <CardContent className="p-4 sm:p-5 border-b flex items-center justify-between gap-3">
-          <h2 className="text-sm font-semibold">FYPs by university</h2>
-          <p className="text-xs text-muted-foreground">
-            View FYPs to see that university's projects
-          </p>
+          <div>
+            <h2 className="text-sm font-semibold">FYPs by university</h2>
+            <p className="text-xs text-muted-foreground">
+              View FYPs to see that university's projects
+            </p>
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            className="gap-1.5"
+            onClick={exportCsv}
+            disabled={universities.length === 0}
+          >
+            <Download className="w-3.5 h-3.5" />
+            Export CSV
+          </Button>
         </CardContent>
         <CardContent className="p-0">
           {universitiesLoading ? (
