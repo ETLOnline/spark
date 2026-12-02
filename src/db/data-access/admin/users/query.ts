@@ -7,7 +7,8 @@ export interface GetAdminUsersFilters {
   // users who haven't picked a persona yet (no GLOBAL role, not super admins)
   incompletePersona?: boolean
   verified?: boolean
-  // profile.is_profile_completed set (same rule as the Completed profiles card)
+  // true = completed profile (same rule as the Completed profiles card),
+  // false = not completed (no profile row or is_profile_completed = 0)
   profileCompleted?: boolean
   search?: string
   page?: number
@@ -43,10 +44,9 @@ export async function GetAdminUsers(filters: GetAdminUsersFilters) {
     const isVerified = sql`exists (select 1 from profile p where p.user_id = ${usersTable.unique_id} and p.verified)`
     whereClause.push(verified ? isVerified : sql`not ${isVerified}`)
   }
-  if (profileCompleted) {
-    whereClause.push(
-      sql`exists (select 1 from profile p where p.user_id = ${usersTable.unique_id} and p.is_profile_completed <> 0)`
-    )
+  if (profileCompleted !== undefined) {
+    const isCompleted = sql`exists (select 1 from profile p where p.user_id = ${usersTable.unique_id} and p.is_profile_completed <> 0)`
+    whereClause.push(profileCompleted ? isCompleted : sql`not ${isCompleted}`)
   }
   if (search?.trim()) {
     const term = `%${search.trim()}%`

@@ -4,7 +4,6 @@ import Link from "next/link"
 import { ArrowRight, Info, type LucideIcon } from "lucide-react"
 import { cn } from "@/src/lib/utils"
 import { Card } from "@/src/components/ui/card"
-import { Button } from "@/src/components/ui/button"
 import {
   Tooltip,
   TooltipContent,
@@ -23,8 +22,6 @@ export interface KpiItem {
   fullValue?: string
   /** Makes the card a link (drill-down) and shows an arrow affordance. */
   href?: string
-  /** Makes the card a button (e.g. toggles a filter on the same page) and shows an arrow affordance. */
-  onClick?: () => void
   /** Highlights the card as the current selection (e.g. the open drill-down). */
   active?: boolean
 }
@@ -84,20 +81,18 @@ export function KpiCard({
             description,
             fullValue,
             href,
-            onClick,
             active
           },
           idx
         ) => {
-          const clickable = Boolean(href || onClick)
           const card = (
             <Card
-              key={clickable ? undefined : label}
+              key={href ? undefined : label}
               className={cn(
                 compact
                   ? "min-w-0 p-4 flex flex-col gap-2"
                   : "min-w-0 rounded-xl border bg-card p-4 sm:p-5 shadow-sm flex flex-col gap-1",
-                clickable &&
+                href &&
                   "h-full transition-colors group-hover:border-primary group-focus-visible:ring-2 group-focus-visible:ring-primary",
                 active && "border-primary ring-1 ring-primary"
               )}
@@ -156,7 +151,7 @@ export function KpiCard({
                   {sub}
                 </span>
               )}
-              {clickable && (
+              {href && (
                 <ArrowRight
                   aria-hidden="true"
                   className="w-4 h-4 self-end text-primary transition-transform group-hover:translate-x-0.5"
@@ -164,21 +159,6 @@ export function KpiCard({
               )}
             </Card>
           )
-
-          if (onClick) {
-            return (
-              <Button
-                key={label}
-                type="button"
-                variant="ghost"
-                onClick={onClick}
-                aria-pressed={active}
-                className="group block h-auto w-full min-w-0 whitespace-normal rounded-xl p-0 text-left font-normal hover:bg-transparent hover:text-foreground focus-visible:outline-none focus-visible:ring-0 focus-visible:ring-offset-0"
-              >
-                {card}
-              </Button>
-            )
-          }
 
           if (!href) return card
 

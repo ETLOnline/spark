@@ -66,8 +66,6 @@ export default function UsersAnalyticsView() {
   const [selectedRole, setSelectedRole] = useState(ALL_ROLES)
   const [trendGranularity, setTrendGranularity] =
     useState<TrendGranularity>("daily")
-  // Completed profiles card: narrows the users table to completed profiles
-  const [profileCompleted, setProfileCompleted] = useState(false)
 
   if (isLoading) return <SnapshotLoading />
 
@@ -120,10 +118,7 @@ export default function UsersAnalyticsView() {
       label: "Completed profiles",
       value: formatCount(stats.completed_profiles),
       sub: shareOf(stats.completed_profiles),
-      icon: UserCog,
-      // click to filter the table; click again to show all users
-      onClick: () => setProfileCompleted((prev) => !prev),
-      active: profileCompleted
+      icon: UserCog
     }
   ]
 
@@ -200,7 +195,6 @@ export default function UsersAnalyticsView() {
         // Incomplete Persona isn't a real role, so it goes as its own filter
         role={selected && !isIncompletePersona ? selectedRole : undefined}
         incompletePersona={isIncompletePersona}
-        profileCompleted={profileCompleted}
       />
 
       <UserSegmentCard users={users} error={false} showLink={false} />

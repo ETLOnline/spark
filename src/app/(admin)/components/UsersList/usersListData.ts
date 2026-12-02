@@ -2,6 +2,9 @@
 
 export type UserVerification = "verified" | "unverified"
 
+export type UserProfileStatus = "completed" | "incomplete"
+
+// Single-select options for the Filters drawer. "all" = no filter.
 export const USER_VERIFICATION_OPTIONS: {
   value: "all" | UserVerification
   label: string
@@ -10,6 +13,26 @@ export const USER_VERIFICATION_OPTIONS: {
   { value: "verified", label: "Verified" },
   { value: "unverified", label: "Unverified" }
 ]
+
+export const USER_PROFILE_STATUS_OPTIONS: {
+  value: "all" | UserProfileStatus
+  label: string
+}[] = [
+  { value: "all", label: "All" },
+  { value: "completed", label: "Completed" },
+  { value: "incomplete", label: "Incomplete" }
+]
+
+export type UsersListFilters = {
+  verification: "all" | UserVerification
+  profileStatus: "all" | UserProfileStatus
+}
+
+// No filter at all — the table's starting value and what "Clear Filters" resets to
+export const EMPTY_USERS_LIST_FILTERS: UsersListFilters = {
+  verification: "all",
+  profileStatus: "all"
+}
 
 export const USER_VERIFICATION_BADGES: Record<
   UserVerification,

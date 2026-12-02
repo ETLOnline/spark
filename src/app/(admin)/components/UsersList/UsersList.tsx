@@ -14,7 +14,6 @@ import {
   CardHeader,
   CardTitle
 } from "@/src/components/ui/card"
-import { Tabs, TabsList, TabsTrigger } from "@/src/components/ui/tabs"
 import {
   Table,
   TableBody,
@@ -50,14 +49,18 @@ import {
 import { SelectUser } from "@/src/db/schema"
 import { PaginationType } from "@/src/components/common/types/pagination.type"
 import {
+  EMPTY_USERS_LIST_FILTERS,
   USER_VERIFICATION_BADGES,
-  USER_VERIFICATION_OPTIONS,
+  UsersListFilters,
   UserVerification
 } from "./usersListData"
+import { UsersFilters } from "./UsersFilters"
 
 const PAGE_SIZE = 10
 
-type VerificationFilter = "all" | UserVerification
+// "all" → no filter; otherwise true/false for the chosen option
+const toBoolean = <T extends string>(value: "all" | T, whenTrue: T) =>
+  value === "all" ? undefined : value === whenTrue
 
 // schema user (with profile + roles) + lastActive from Clerk
 type UsersListUser = SelectUser & {
@@ -72,22 +75,19 @@ type UsersListProps = {
   role?: string
   // the "Incomplete Persona" chip: users who haven't picked a persona yet
   incompletePersona?: boolean
-  // the Completed profiles card: only users who completed their profile
-  profileCompleted?: boolean
 }
 
-// Admin list of every user with verification filter, search and disable/enable. The role
-// filter comes from the role chips at the top of the page.
+// Admin list of every user with a Filters drawer (verification, profile
+// completion), search and disable/enable. The role filter comes from the role
+// chips at the top of the page.
 // Data is fetched live (GetAdminUsersAction), filtered and paginated on the server.
-export function UsersList({
-  role,
-  incompletePersona,
-  profileCompleted
-}: UsersListProps) {
+export function UsersList({ role, incompletePersona }: UsersListProps) {
   const { toast } = useToast()
   const [users, setUsers] = useState<UsersListUser[]>([])
   const [pagination, setPagination] = useState<PaginationType>()
-  const [verification, setVerification] = useState<VerificationFilter>("all")
+  const [filters, setFilters] = useState<UsersListFilters>(
+    EMPTY_USERS_LIST_FILTERS
+  )
   const [search, setSearch] = useState("")
   // wait until typing stops before searching
   const [debouncedSearch] = useDebounce(search, 400)
@@ -97,19 +97,18 @@ export function UsersList({
   const [loading, , , getUsers] = useServerAction(GetAdminUsersAction)
   const [toggling, , , setUserDisabled] = useServerAction(SetUserDisabledAction)
 
-  // a new role chip or card filter starts again from page 1
+  // a new role from the page's chips starts again from page 1
   useEffect(() => {
     setPage(1)
-  }, [role, incompletePersona, profileCompleted])
+  }, [role, incompletePersona])
 
   useEffect(() => {
     const fetchUsers = async () => {
       const res = await getUsers({
         role,
         incompletePersona,
-        profileCompleted,
-        verified:
-          verification === "all" ? undefined : verification === "verified",
+        verified: toBoolean(filters.verification, "verified"),
+        profileCompleted: toBoolean(filters.profileStatus, "completed"),
         search: debouncedSearch,
         page,
         limit: PAGE_SIZE
@@ -120,14 +119,7 @@ export function UsersList({
       }
     }
     fetchUsers()
-  }, [
-    role,
-    incompletePersona,
-    profileCompleted,
-    verification,
-    debouncedSearch,
-    page
-  ])
+  }, [role, incompletePersona, filters, debouncedSearch, page])
 
   const total = pagination?.total ?? 0
   const totalPages = pagination?.totalPages ?? 1
@@ -135,8 +127,8 @@ export function UsersList({
   const pageStart = (currentPage - 1) * PAGE_SIZE
 
   // any filter change starts again from page 1
-  const changeVerification = (value: string) => {
-    setVerification(value as VerificationFilter)
+  const applyFilters = (next: UsersListFilters) => {
+    setFilters(next)
     setPage(1)
   }
   const changeSearch = (value: string) => {
@@ -177,7 +169,7 @@ export function UsersList({
       <CardHeader className="p-4 sm:p-5 pb-0 sm:pb-0 space-y-4">
         <CardTitle className="text-sm">Users</CardTitle>
 
-        {/* Search + verification filter */}
+        {/* Search + filters drawer */}
         <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
           <div className="relative w-full md:max-w-sm">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
@@ -188,15 +180,7 @@ export function UsersList({
               className="pl-9"
             />
           </div>
-          <Tabs value={verification} onValueChange={changeVerification}>
-            <TabsList className="w-full justify-start overflow-x-auto md:w-auto">
-              {USER_VERIFICATION_OPTIONS.map((o) => (
-                <TabsTrigger key={o.value} value={o.value}>
-                  {o.label}
-                </TabsTrigger>
-              ))}
-            </TabsList>
-          </Tabs>
+          <UsersFilters filters={filters} onApplyFilters={applyFilters} />
         </div>
       </CardHeader>
 
