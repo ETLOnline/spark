@@ -15,6 +15,14 @@ import {
  * There is nothing to query for these; returning 0 would falsely claim a real
  * measurement was taken. That null-filling is business logic, not a query
  * concern — it happens in GetUsersReportModuleAction, not here.
+ *
+ * A user whose *only* role is the SYSTEM Super_Admin role (no GLOBAL role)
+ * is excluded — they're an internal admin account, not a platform user, so
+ * they shouldn't inflate Total Users. A user who holds Super_Admin *and* a
+ * GLOBAL role is still counted (under that GLOBAL role, via
+ * GetUserRoleBreakdownRaw), and a user with no role at all is still counted
+ * (as "incomplete persona", via GetIncompletePersonaStatsRaw) — this keeps
+ * total = sum(role breakdown) + incomplete_persona.
  */
 export async function GetUserTotalsRaw(): Promise<RawUserTotalsRow> {
   const rows = await db.execute(sql`
@@ -25,6 +33,23 @@ export async function GetUserTotalsRaw(): Promise<RawUserTotalsRow> {
     from users u
     left join profile p on p.user_id = u.unique_id
     where u.disabled = false
+      and not (
+        exists (
+          select 1
+          from user_roles ur
+          inner join roles r on r.id = ur.role_id
+          where ur.user_id = u.unique_id
+            and r.role_type = 'SYSTEM'
+            and r.name = 'Super_Admin'
+        )
+        and not exists (
+          select 1
+          from user_roles ur
+          inner join roles r on r.id = ur.role_id
+          where ur.user_id = u.unique_id
+            and r.role_type = 'GLOBAL'
+        )
+      )
   `)
   return rows[0] as unknown as RawUserTotalsRow
 }

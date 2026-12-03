@@ -134,8 +134,6 @@ export type RawMentorTotalsRow = RawNumeric<
 
 export type RawSessionsRow = RawNumeric<MentorshipReport["sessions"]>
 
-export type RawFeedbackRow = RawNumeric<MentorshipReport["feedback"]>
-
 /** Flattened (sessions_total/sessions_completed/... as flat keys) + first_name/last_name instead of user_name — not 1:1 derivable. */
 export interface RawMentorRankingRow {
   user_id: string

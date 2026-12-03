@@ -71,12 +71,14 @@ import { updateUserProfile } from "@/src/db/data-access/profile/query"
 import { GetUserRewardBalance } from "@/src/db/data-access/reward/query"
 import { AddRecommendationAction } from "@/src/server-actions/Recommendation/recommendation"
 import {
+  EXPORT_ALL_LIMIT,
   MENTORSHIP_RP_THRESHOLD_ENABLED,
   REPUTATION_POINTS_REWARD_ID,
   RP_THRESHOLD,
   SESSION_REQUEST_DESCRIPTION_MAX_LENGTH,
   SESSION_REQUEST_TOPIC_MAX_LENGTH
 } from "@/src/utils/constants"
+import { isSuperAdmin } from "@/src/utils/helpers"
 import { getFeatureFlag } from "@/src/db/data-access/feature-flags/query"
 import {
   expandOccurrences,
@@ -87,6 +89,7 @@ import {
 import { SendSystemNotification } from "@/src/services/system-notification/SystemNotification.utils"
 import { sendPushNotification } from "@/src/services/notifications/PushNotification.utils"
 import { createAbsoluteUrl } from "@/src/utils/clientHelper"
+import { getSpaceBasePath } from "@/src/utils/helpers"
 import {
   createSessionRequestEmailNotification,
   createSessionResponseEmailNotification
@@ -114,6 +117,15 @@ export interface SlotOccurrence {
 }
 
 // ── Actions ────────────────────────────────────────────────────────────────────
+
+/** Super Admin only — used by the mentors/sessions CSV export actions. */
+const getSuperAdmin = async () => {
+  const user = await AuthUserAction()
+  if (!user || !(await isSuperAdmin(user))) {
+    throw new Error("Forbidden", { cause: 403 })
+  }
+  return user
+}
 
 /** Save mentor professional_title and company. */
 export const SaveMentorSetupAction = CreateServerAction(
@@ -1302,6 +1314,30 @@ export const GetMentorsListAction = CreateServerAction(
   }
 )
 
+/** Super Admin only: every mentor matching the current filters, for CSV export — same query as GetMentorsListAction, just unpaginated. */
+export const GetMentorsExportAction = CreateServerAction(
+  true,
+  async (filters: MentorListFilters) => {
+    try {
+      await getSuperAdmin()
+      const rows = await GetMentorsList(filters, 1, EXPORT_ALL_LIMIT)
+
+      const mentors: MentorListItem[] = rows.map((row) => ({
+        id: row.user_id,
+        name: `${row.first_name} ${row.last_name}`.trim(),
+        email: row.email,
+        linkedinUrl: row.linkedin_url,
+        sessionsCompleted: Number(row.total_completed_sessions ?? 0)
+      }))
+
+      return { success: true, data: mentors }
+    } catch (error) {
+      console.error("GetMentorsExportAction error:", error)
+      return { success: false, error: "Failed to export mentors" }
+    }
+  }
+)
+
 export const GetSessionsListAction = CreateServerAction(
   true,
   async (filters: SessionListFilters, page: number = 1, limit: number = 10) => {
@@ -1352,6 +1388,45 @@ export const GetSessionsListAction = CreateServerAction(
   }
 )
 
+/** Super Admin only: every session matching the current filters, for CSV export — same query as GetSessionsListAction, just unpaginated. */
+export const GetSessionsExportAction = CreateServerAction(
+  true,
+  async (filters: SessionListFilters) => {
+    try {
+      await getSuperAdmin()
+      const rows = await GetSessionsList(filters, 1, EXPORT_ALL_LIMIT)
+
+      const sessions: SessionListItem[] = rows.map((row) => ({
+        id: row.id,
+        date: row.session_date,
+        startTime: row.start_time,
+        endTime: row.end_time,
+        topic: row.topic,
+        status: row.status,
+        mentor: {
+          id: row.mentor_id,
+          name: `${row.mentor_first_name} ${row.mentor_last_name}`.trim(),
+          email: row.mentor_email
+        },
+        mentee: {
+          id: row.mentee_id,
+          name: `${row.mentee_first_name} ${row.mentee_last_name}`.trim(),
+          email: row.mentee_email
+        },
+        ratings: {
+          mentor: row.mentor_rating,
+          mentee: row.mentee_rating
+        }
+      }))
+
+      return { success: true, data: sessions }
+    } catch (error) {
+      console.error("GetSessionsExportAction error:", error)
+      return { success: false, error: "Failed to export sessions" }
+    }
+  }
+)
+
 const toMinutesSinceMidnight = (time: string) => {
   const [hours, minutes] = time.split(":").map(Number)
   return hours * 60 + minutes
@@ -1364,7 +1439,16 @@ export const GetSessionDetailsAction = CreateServerAction(
       const result = await GetSessionById(sessionId)
       if (!result) return { success: false, error: "Session not found" }
 
-      const { session, mentor, mentee, status, feedback } = result
+      const {
+        session,
+        mentor,
+        mentee,
+        space,
+        spaceChannelSlug,
+        isSpaceArchived,
+        status,
+        feedback
+      } = result
 
       const mentorToMentee = feedback.find(
         (f) => f.submitted_by === session.mentor_id
@@ -1397,6 +1481,14 @@ export const GetSessionDetailsAction = CreateServerAction(
         mentorProfessionalTitle: mentor.profile?.professional_title ?? null,
         mentorCompany: mentor.profile?.company ?? null,
         mentorSessionsCompleted: mentor.profile?.total_completed_sessions ?? 0,
+        space: space
+          ? {
+              id: space.id,
+              name: space.space_name,
+              href: getSpaceBasePath(spaceChannelSlug, space.space_slug),
+              isArchived: isSpaceArchived
+            }
+          : null,
         ratings: {
           mentor: mentorToMentee?.rating ?? null,
           mentee: menteeToMentor?.rating ?? null

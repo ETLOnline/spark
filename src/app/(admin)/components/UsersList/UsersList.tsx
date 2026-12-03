@@ -4,7 +4,7 @@ import { useEffect, useState } from "react"
 import Link from "next/link"
 import moment from "moment"
 import { useDebounce } from "use-debounce"
-import { Search } from "lucide-react"
+import { Download, Search } from "lucide-react"
 import { Button } from "@/src/components/ui/button"
 import { Badge } from "@/src/components/ui/badge"
 import { Input } from "@/src/components/ui/input"
@@ -14,7 +14,6 @@ import {
   CardHeader,
   CardTitle
 } from "@/src/components/ui/card"
-import { Tabs, TabsList, TabsTrigger } from "@/src/components/ui/tabs"
 import {
   Table,
   TableBody,
@@ -45,19 +44,25 @@ import {
 import { useServerAction } from "@/src/hooks/useServerAction"
 import {
   GetAdminUsersAction,
+  GetAdminUsersExportAction,
   SetUserDisabledAction
 } from "@/src/server-actions/Admin/AdminUsers"
 import { SelectUser } from "@/src/db/schema"
 import { PaginationType } from "@/src/components/common/types/pagination.type"
 import {
+  EMPTY_USERS_LIST_FILTERS,
   USER_VERIFICATION_BADGES,
-  USER_VERIFICATION_OPTIONS,
+  UsersListFilters,
   UserVerification
 } from "./usersListData"
+import { downloadCsv } from "../analytics/csv"
+import { UsersFilters } from "./UsersFilters"
 
 const PAGE_SIZE = 10
 
-type VerificationFilter = "all" | UserVerification
+// "all" → no filter; otherwise true/false for the chosen option
+const toBoolean = <T extends string>(value: "all" | T, whenTrue: T) =>
+  value === "all" ? undefined : value === whenTrue
 
 // schema user (with profile + roles) + lastActive from Clerk
 type UsersListUser = SelectUser & {
@@ -74,14 +79,17 @@ type UsersListProps = {
   incompletePersona?: boolean
 }
 
-// Admin list of every user with verification filter, search and disable/enable. The role
-// filter comes from the role chips at the top of the page.
+// Admin list of every user with a Filters drawer (verification, profile
+// completion), search and disable/enable. The role filter comes from the role
+// chips at the top of the page.
 // Data is fetched live (GetAdminUsersAction), filtered and paginated on the server.
 export function UsersList({ role, incompletePersona }: UsersListProps) {
   const { toast } = useToast()
   const [users, setUsers] = useState<UsersListUser[]>([])
   const [pagination, setPagination] = useState<PaginationType>()
-  const [verification, setVerification] = useState<VerificationFilter>("all")
+  const [filters, setFilters] = useState<UsersListFilters>(
+    EMPTY_USERS_LIST_FILTERS
+  )
   const [search, setSearch] = useState("")
   // wait until typing stops before searching
   const [debouncedSearch] = useDebounce(search, 400)
@@ -90,6 +98,9 @@ export function UsersList({ role, incompletePersona }: UsersListProps) {
 
   const [loading, , , getUsers] = useServerAction(GetAdminUsersAction)
   const [toggling, , , setUserDisabled] = useServerAction(SetUserDisabledAction)
+  const [exporting, , , getUsersForExport] = useServerAction(
+    GetAdminUsersExportAction
+  )
 
   // a new role from the page's chips starts again from page 1
   useEffect(() => {
@@ -101,8 +112,8 @@ export function UsersList({ role, incompletePersona }: UsersListProps) {
       const res = await getUsers({
         role,
         incompletePersona,
-        verified:
-          verification === "all" ? undefined : verification === "verified",
+        verified: toBoolean(filters.verification, "verified"),
+        profileCompleted: toBoolean(filters.profileStatus, "completed"),
         search: debouncedSearch,
         page,
         limit: PAGE_SIZE
@@ -113,7 +124,41 @@ export function UsersList({ role, incompletePersona }: UsersListProps) {
       }
     }
     fetchUsers()
-  }, [role, incompletePersona, verification, debouncedSearch, page])
+  }, [role, incompletePersona, filters, debouncedSearch, page])
+
+  const exportCsv = async () => {
+    const res = await getUsersForExport({
+      role,
+      incompletePersona,
+      verified: toBoolean(filters.verification, "verified"),
+      profileCompleted: toBoolean(filters.profileStatus, "completed"),
+      search: debouncedSearch
+    })
+    if (!res?.success || !res.data) return
+    downloadCsv(
+      `users-${new Date().toISOString().slice(0, 10)}.csv`,
+      [
+        "Name",
+        "Email",
+        "Role",
+        "Last active",
+        "Verification",
+        "LinkedIn",
+        "Disabled"
+      ],
+      res.data.map((user) => [
+        FormatUserName(user.first_name, user.last_name),
+        user.email,
+        getUserRole(user)?.filter(Boolean).join("; ") || "",
+        user.lastActive
+          ? moment(user.lastActive).format("MMM D, YYYY")
+          : "Never",
+        getVerification(user) === "verified" ? "Verified" : "Unverified",
+        user.profile?.linkedin_url ?? "",
+        user.disabled ? "Yes" : "No"
+      ])
+    )
+  }
 
   const total = pagination?.total ?? 0
   const totalPages = pagination?.totalPages ?? 1
@@ -121,8 +166,8 @@ export function UsersList({ role, incompletePersona }: UsersListProps) {
   const pageStart = (currentPage - 1) * PAGE_SIZE
 
   // any filter change starts again from page 1
-  const changeVerification = (value: string) => {
-    setVerification(value as VerificationFilter)
+  const applyFilters = (next: UsersListFilters) => {
+    setFilters(next)
     setPage(1)
   }
   const changeSearch = (value: string) => {
@@ -163,7 +208,7 @@ export function UsersList({ role, incompletePersona }: UsersListProps) {
       <CardHeader className="p-4 sm:p-5 pb-0 sm:pb-0 space-y-4">
         <CardTitle className="text-sm">Users</CardTitle>
 
-        {/* Search + verification filter */}
+        {/* Search + filters drawer */}
         <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
           <div className="relative w-full md:max-w-sm">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
@@ -174,15 +219,20 @@ export function UsersList({ role, incompletePersona }: UsersListProps) {
               className="pl-9"
             />
           </div>
-          <Tabs value={verification} onValueChange={changeVerification}>
-            <TabsList className="w-full justify-start overflow-x-auto md:w-auto">
-              {USER_VERIFICATION_OPTIONS.map((o) => (
-                <TabsTrigger key={o.value} value={o.value}>
-                  {o.label}
-                </TabsTrigger>
-              ))}
-            </TabsList>
-          </Tabs>
+          <div className="flex items-center gap-2">
+            <UsersFilters filters={filters} onApplyFilters={applyFilters} />
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="gap-1.5 flex-shrink-0"
+              onClick={exportCsv}
+              disabled={exporting || total === 0}
+            >
+              <Download className="w-3.5 h-3.5" />
+              Export CSV
+            </Button>
+          </div>
         </div>
       </CardHeader>
 
@@ -194,6 +244,8 @@ export function UsersList({ role, incompletePersona }: UsersListProps) {
                 <TableHead>User</TableHead>
                 <TableHead>Email</TableHead>
                 <TableHead>Role</TableHead>
+                <TableHead>Institute</TableHead>
+                <TableHead>Company</TableHead>
                 <TableHead>Last active</TableHead>
                 <TableHead>Verification</TableHead>
                 <TableHead>LinkedIn</TableHead>
@@ -203,7 +255,7 @@ export function UsersList({ role, incompletePersona }: UsersListProps) {
             <TableBody>
               {loading ? (
                 <TableRow>
-                  <TableCell colSpan={7} className="py-10 text-center">
+                  <TableCell colSpan={9} className="py-10 text-center">
                     <div className="flex justify-center">
                       <Loader size={LoaderSizes.lg} />
                     </div>
@@ -212,7 +264,7 @@ export function UsersList({ role, incompletePersona }: UsersListProps) {
               ) : users.length === 0 ? (
                 <TableRow>
                   <TableCell
-                    colSpan={7}
+                    colSpan={9}
                     className="py-10 text-center text-sm text-muted-foreground"
                   >
                     No users match these filters.
@@ -238,6 +290,20 @@ export function UsersList({ role, incompletePersona }: UsersListProps) {
                         <span className="whitespace-nowrap">
                           {getUserRole(user)?.filter(Boolean).join(", ") || "—"}
                         </span>
+                      </TableCell>
+                      {/* profile.institute, from the Education step of profile completion */}
+                      <TableCell
+                        className="max-w-[12rem] truncate"
+                        title={user.profile?.institute ?? undefined}
+                      >
+                        {user.profile?.institute?.trim() || "—"}
+                      </TableCell>
+                      {/* profile.company, entered by mentors (title + company) */}
+                      <TableCell
+                        className="max-w-[12rem] truncate"
+                        title={user.profile?.company ?? undefined}
+                      >
+                        {user.profile?.company?.trim() || "—"}
                       </TableCell>
                       <TableCell className="whitespace-nowrap">
                         {user.lastActive ? (

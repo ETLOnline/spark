@@ -4,9 +4,10 @@ import { useEffect, useState } from "react"
 import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
 import { useDebouncedCallback } from "use-debounce"
-import { ArrowLeft, Eye, Search, Star } from "lucide-react"
+import { ArrowLeft, Download, Eye, Search, Star } from "lucide-react"
 import moment from "moment-timezone"
 import { Card, CardContent } from "@/src/components/ui/card"
+import { Button } from "@/src/components/ui/button"
 import { Input } from "@/src/components/ui/input"
 import { Tabs, TabsList, TabsTrigger } from "@/src/components/ui/tabs"
 import {
@@ -22,12 +23,16 @@ import NoDataCard from "@/src/components/Dashboard/Channels/ChannelDetails/NoDat
 import PaginationComponent from "@/src/components/common/Pagination"
 import type { PaginationType } from "@/src/components/common/types/pagination.type"
 import { useServerAction } from "@/src/hooks/useServerAction"
-import { GetSessionsListAction } from "@/src/server-actions/Mentor/MentorActions"
+import {
+  GetSessionsExportAction,
+  GetSessionsListAction
+} from "@/src/server-actions/Mentor/MentorActions"
 import type {
   SessionListItem,
   SessionListStatusFilter
 } from "@/src/types/Mentorship/Mentorship"
 import { formatTime } from "@/src/components/Dashboard/profile/mentor-calendar/mentorCalendarUtils"
+import { downloadCsv } from "../csv"
 
 const STATUS_TABS: { value: SessionListStatusFilter | "all"; label: string }[] =
   [
@@ -73,6 +78,9 @@ export default function SessionsListView() {
   const [pagination, setPagination] = useState<PaginationType>()
 
   const [loading, , , fetchSessions] = useServerAction(GetSessionsListAction)
+  const [exporting, , , fetchSessionsForExport] = useServerAction(
+    GetSessionsExportAction
+  )
 
   useEffect(() => {
     fetchSessions(
@@ -89,6 +97,43 @@ export default function SessionsListView() {
       }
     })
   }, [status, searchTerm, page])
+
+  const exportCsv = async () => {
+    const res = await fetchSessionsForExport({
+      status: status !== "all" ? status : undefined,
+      search: searchTerm || undefined
+    })
+    if (!res?.success || !res.data) return
+    downloadCsv(
+      `sessions-${new Date().toISOString().slice(0, 10)}.csv`,
+      [
+        "Session date",
+        "Start time",
+        "End time",
+        "Mentor name",
+        "Mentor email",
+        "Mentee name",
+        "Mentee email",
+        "Topic",
+        "Status",
+        "Mentor rating",
+        "Mentee rating"
+      ],
+      res.data.map((s) => [
+        moment(s.date).format("MMM D, YYYY"),
+        formatTime(s.startTime),
+        formatTime(s.endTime),
+        s.mentor.name,
+        s.mentor.email,
+        s.mentee.name,
+        s.mentee.email,
+        s.topic,
+        STATUS_LABEL[s.status],
+        s.ratings.mentor ?? "",
+        s.ratings.mentee ?? ""
+      ])
+    )
+  }
 
   const setStatus = (next: SessionListStatusFilter | "all") => {
     const params = new URLSearchParams(searchParams.toString())
@@ -151,6 +196,16 @@ export default function SessionsListView() {
               }}
             />
           </div>
+          <Button
+            variant="outline"
+            size="sm"
+            className="gap-1.5 flex-shrink-0"
+            onClick={exportCsv}
+            disabled={exporting || (pagination?.total ?? 0) === 0}
+          >
+            <Download className="w-3.5 h-3.5" />
+            Export CSV
+          </Button>
         </CardContent>
       </Card>
 

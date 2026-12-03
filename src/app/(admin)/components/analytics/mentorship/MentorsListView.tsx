@@ -4,8 +4,9 @@ import { useEffect, useState } from "react"
 import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
 import { useDebouncedCallback } from "use-debounce"
-import { ArrowLeft, Linkedin, Search } from "lucide-react"
+import { ArrowLeft, Download, Linkedin, Search } from "lucide-react"
 import { Card, CardContent } from "@/src/components/ui/card"
+import { Button } from "@/src/components/ui/button"
 import { Input } from "@/src/components/ui/input"
 import { Tabs, TabsList, TabsTrigger } from "@/src/components/ui/tabs"
 import {
@@ -21,13 +22,17 @@ import NoDataCard from "@/src/components/Dashboard/Channels/ChannelDetails/NoDat
 import PaginationComponent from "@/src/components/common/Pagination"
 import type { PaginationType } from "@/src/components/common/types/pagination.type"
 import { useServerAction } from "@/src/hooks/useServerAction"
-import { GetMentorsListAction } from "@/src/server-actions/Mentor/MentorActions"
+import {
+  GetMentorsExportAction,
+  GetMentorsListAction
+} from "@/src/server-actions/Mentor/MentorActions"
 import type {
   MentorListItem,
   MentorListStatusFilter
 } from "@/src/types/Mentorship/Mentorship"
 import { AVATAR_CLASSES } from "../../../admin/analytics/_data/constants"
 import { getInitials } from "../format"
+import { downloadCsv } from "../csv"
 
 const STATUS_TABS: { value: MentorListStatusFilter; label: string }[] = [
   { value: "total", label: "All" },
@@ -48,6 +53,9 @@ export default function MentorsListView() {
   const [pagination, setPagination] = useState<PaginationType>()
 
   const [loading, , , fetchMentors] = useServerAction(GetMentorsListAction)
+  const [exporting, , , fetchMentorsForExport] = useServerAction(
+    GetMentorsExportAction
+  )
 
   useEffect(() => {
     fetchMentors({ status, search: searchTerm || undefined }, page, 10).then(
@@ -59,6 +67,24 @@ export default function MentorsListView() {
       }
     )
   }, [status, searchTerm, page])
+
+  const exportCsv = async () => {
+    const res = await fetchMentorsForExport({
+      status,
+      search: searchTerm || undefined
+    })
+    if (!res?.success || !res.data) return
+    downloadCsv(
+      `mentors-${new Date().toISOString().slice(0, 10)}.csv`,
+      ["Name", "Email", "LinkedIn", "Sessions completed"],
+      res.data.map((m) => [
+        m.name,
+        m.email,
+        m.linkedinUrl ?? "",
+        m.sessionsCompleted
+      ])
+    )
+  }
 
   const setStatus = (next: MentorListStatusFilter) => {
     const params = new URLSearchParams(searchParams.toString())
@@ -119,6 +145,16 @@ export default function MentorsListView() {
               }}
             />
           </div>
+          <Button
+            variant="outline"
+            size="sm"
+            className="gap-1.5 flex-shrink-0"
+            onClick={exportCsv}
+            disabled={exporting || (pagination?.total ?? 0) === 0}
+          >
+            <Download className="w-3.5 h-3.5" />
+            Export CSV
+          </Button>
         </CardContent>
       </Card>
 

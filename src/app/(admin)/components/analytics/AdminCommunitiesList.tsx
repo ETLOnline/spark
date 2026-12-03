@@ -3,10 +3,10 @@
 import { useEffect, useState } from "react"
 import Link from "next/link"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
-import { ArrowLeft, ChevronRight, Search } from "lucide-react"
+import { ArrowLeft, ChevronRight, Download, Search } from "lucide-react"
 import { useDebouncedCallback } from "use-debounce"
 import { Input } from "@/src/components/ui/input"
-import { buttonVariants } from "@/src/components/ui/button"
+import { Button, buttonVariants } from "@/src/components/ui/button"
 import {
   Table,
   TableBody,
@@ -22,13 +22,15 @@ import { LoaderSizes } from "@/src/components/common/types/loader-types"
 import PaginationComponent from "@/src/components/common/Pagination"
 import { useServerAction } from "@/src/hooks/useServerAction"
 import {
+  GetAdminCommunitiesExportAction,
   GetAdminCommunitiesListAction,
   type AdminCommunityListItem
 } from "@/src/server-actions/Community/Community"
 import type { PaginationType } from "@/src/components/common/types/pagination.type"
 import { AnalyticsPage, SnapshotUnavailable } from "./AnalyticsPage"
-import { FypBadge, VisibilityBadge } from "./CommunityCells"
+import { FypBadge, VISIBILITY_LABEL, VisibilityBadge } from "./CommunityCells"
 import { formatDate, getInitials } from "./format"
+import { downloadCsv } from "./csv"
 
 const PAGE_SIZE = 10
 
@@ -51,6 +53,9 @@ export default function AdminCommunitiesList() {
   const [error, setError] = useState<string | null>(null)
   const [loading, , , fetchCommunities] = useServerAction(
     GetAdminCommunitiesListAction
+  )
+  const [exporting, , , fetchCommunitiesForExport] = useServerAction(
+    GetAdminCommunitiesExportAction
   )
 
   // Keep the input in sync when the URL changes (e.g. browser back).
@@ -94,6 +99,34 @@ export default function AdminCommunitiesList() {
     router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false })
   }, 400)
 
+  const exportCsv = async () => {
+    const res = await fetchCommunitiesForExport({
+      searchTerm: query || undefined
+    })
+    if (!res?.success || !res.data) return
+    downloadCsv(
+      `communities-${new Date().toISOString().slice(0, 10)}.csv`,
+      [
+        "Community",
+        "Slug",
+        "Category",
+        "Visibility",
+        "FYP enabled",
+        "Members",
+        "Created"
+      ],
+      res.data.map((c) => [
+        c.title,
+        c.slug,
+        c.category ?? "",
+        VISIBILITY_LABEL[c.visibility],
+        c.fyp_enabled ? "Yes" : "No",
+        c.total_members,
+        c.created_at ? (formatDate(c.created_at) ?? "") : ""
+      ])
+    )
+  }
+
   const total = pagination?.total ?? 0
   const rangeStart = total === 0 ? 0 : (page - 1) * PAGE_SIZE + 1
   const rangeEnd = Math.min(page * PAGE_SIZE, total)
@@ -132,13 +165,25 @@ export default function AdminCommunitiesList() {
               className="pl-9"
             />
           </div>
-          {pagination && !loading && (
-            <span className="text-xs text-muted-foreground whitespace-nowrap">
-              {total === 0
-                ? "No communities"
-                : `Showing ${rangeStart}–${rangeEnd} of ${total.toLocaleString()}`}
-            </span>
-          )}
+          <div className="flex items-center gap-3">
+            {pagination && !loading && (
+              <span className="text-xs text-muted-foreground whitespace-nowrap">
+                {total === 0
+                  ? "No communities"
+                  : `Showing ${rangeStart}–${rangeEnd} of ${total.toLocaleString()}`}
+              </span>
+            )}
+            <Button
+              variant="outline"
+              size="sm"
+              className="gap-1.5"
+              onClick={exportCsv}
+              disabled={exporting || total === 0}
+            >
+              <Download className="w-3.5 h-3.5" />
+              Export CSV
+            </Button>
+          </div>
         </div>
 
         <CardContent className="p-0">
