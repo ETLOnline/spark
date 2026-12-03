@@ -3,12 +3,12 @@
 import { useState } from "react"
 import Link from "next/link"
 import {
+  ArrowRight,
   Award,
   CalendarCheck,
   Clock,
   Download,
   GraduationCap,
-  MessageSquareText,
   ShieldCheck,
   UserCheck
 } from "lucide-react"
@@ -247,64 +247,39 @@ export default function MentorshipAnalyticsView() {
               </CardContent>
             </Card>
 
-            <div className="flex flex-col gap-3 sm:gap-4">
-              {/* Availability */}
-              <Card>
-                <CardHeader className="p-4 sm:p-5 pb-0 flex flex-row items-start justify-between gap-2 space-y-0">
-                  <div className="min-w-0">
-                    <CardTitle className="text-sm">Availability</CardTitle>
-                    <CardDescription>
-                      Mentor time slots open for booking
-                    </CardDescription>
-                  </div>
-                  <span className="w-8 h-8 rounded-full bg-emerald-500/10 text-emerald-500 flex items-center justify-center flex-shrink-0">
-                    <Clock className="w-4 h-4" />
-                  </span>
-                </CardHeader>
-                <CardContent className="p-4 sm:p-5 pt-4">
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    className="w-full h-auto justify-start p-0 hover:bg-transparent"
-                    onClick={() => setAvailabilityModalOpen(true)}
-                  >
-                    <Card className="min-w-0 w-full rounded-lg border-0 bg-muted/40 p-3 shadow-none text-left transition-colors hover:bg-muted/60 cursor-pointer">
-                      <CardDescription className="text-xs">
-                        Total slots
-                      </CardDescription>
-                      <CardTitle className="text-xl sm:text-2xl leading-7 sm:leading-8 tracking-normal font-bold mt-0.5 [overflow-wrap:anywhere]">
-                        {mentorship.availability.total_slots.toLocaleString()}
-                      </CardTitle>
-                    </Card>
-                  </Button>
-                </CardContent>
-              </Card>
-
-              {/* Feedback */}
-              <Card>
-                <CardHeader className="p-4 sm:p-5 pb-0">
-                  <CardTitle className="text-sm">Feedback</CardTitle>
+            {/* Availability */}
+            <Card className="flex flex-col">
+              <CardHeader className="p-4 sm:p-5 pb-0 flex flex-row items-start justify-between gap-2 space-y-0">
+                <div className="min-w-0">
+                  <CardTitle className="text-sm">Availability</CardTitle>
                   <CardDescription>
-                    Mentee feedback after sessions
+                    Mentor time slots open for booking
                   </CardDescription>
-                </CardHeader>
-                <CardContent className="p-4 sm:p-5 pt-4">
-                  <div className="rounded-lg bg-muted/40 p-4 flex items-center gap-4">
-                    <span className="w-10 h-10 rounded-lg bg-amber-500/10 text-amber-500 flex items-center justify-center flex-shrink-0">
-                      <MessageSquareText className="w-5 h-5" />
-                    </span>
-                    <div className="min-w-0">
-                      <p className="text-xs text-muted-foreground">
-                        Feedback received
-                      </p>
-                      <p className="text-2xl font-bold">
-                        {mentorship.feedback.total.toLocaleString()}
-                      </p>
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
-            </div>
+                </div>
+                <span className="w-8 h-8 rounded-full bg-emerald-500/10 text-emerald-500 flex items-center justify-center flex-shrink-0">
+                  <Clock className="w-4 h-4" />
+                </span>
+              </CardHeader>
+              <CardContent className="p-4 sm:p-5 pt-4 flex flex-1">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={() => setAvailabilityModalOpen(true)}
+                  className="group w-full h-auto min-h-[9rem] rounded-lg bg-muted/40 p-4 flex flex-col items-center justify-center gap-1 text-center whitespace-normal text-foreground hover:bg-muted/60 hover:text-foreground"
+                >
+                  <span className="text-2xl sm:text-3xl font-bold tracking-tight [overflow-wrap:anywhere]">
+                    {mentorship.availability.total_slots.toLocaleString()}
+                  </span>
+                  <span className="text-sm font-normal text-muted-foreground">
+                    Total open slots
+                  </span>
+                  <span className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-primary">
+                    View slots by mentor
+                    <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
+                  </span>
+                </Button>
+              </CardContent>
+            </Card>
           </div>
         )}
 

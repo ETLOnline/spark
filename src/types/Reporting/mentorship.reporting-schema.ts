@@ -33,9 +33,6 @@ export const MentorshipReportSchema = z.object({
     completed: z.number(),
     rejected: z.number()
   }),
-  feedback: z.object({
-    total: z.number()
-  }),
   ranking: z.object({
     users: z.array(MentorshipRankingUserSchema)
   })
