@@ -2,7 +2,6 @@ import { sql } from "drizzle-orm"
 import { db } from "../../.."
 import {
   RawMentorTotalsRow,
-  RawAvailabilityRow,
   RawSessionsRow,
   RawMentorRankingRow
 } from "@/src/types/Reporting/raw-rows.reporting-types"
@@ -27,15 +26,6 @@ export async function GetMentorTotalsRaw(): Promise<RawMentorTotalsRow> {
     left join profile p on p.user_id = ur.user_id
   `)
   return rows[0] as unknown as RawMentorTotalsRow
-}
-
-export async function GetMentorAvailabilityTotalsRaw(): Promise<RawAvailabilityRow> {
-  const rows = await db.execute(sql`
-    select
-      count(*) as total_slots
-    from mentor_availability
-  `)
-  return rows[0] as unknown as RawAvailabilityRow
 }
 
 /**
