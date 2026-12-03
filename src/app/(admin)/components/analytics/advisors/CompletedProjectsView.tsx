@@ -3,7 +3,9 @@
 import { useEffect } from "react"
 import Link from "next/link"
 import { useSearchParams } from "next/navigation"
+import { Download } from "lucide-react"
 import { Card } from "@/src/components/ui/card"
+import { Button } from "@/src/components/ui/button"
 import {
   Table,
   TableBody,
@@ -27,7 +29,11 @@ import {
   emptyPage
 } from "./constants"
 import { AdminCompletedProjectRow } from "@/src/types/Advisors/AdminAdvisors"
-import { GetAdminCompletedProjectsAction } from "@/src/server-actions/Advisors/AdminAdvisors"
+import {
+  GetAdminCompletedProjectsAction,
+  GetAdminCompletedProjectsExportAction
+} from "@/src/server-actions/Advisors/AdminAdvisors"
+import { downloadCsv } from "../csv"
 
 export default function CompletedProjectsView() {
   const searchParams = useSearchParams()
@@ -37,11 +43,38 @@ export default function CompletedProjectsView() {
   const [isFetching, result, fetchError, getProjects] = useServerAction(
     GetAdminCompletedProjectsAction
   )
+  const [isExporting, , , getProjectsForExport] = useServerAction(
+    GetAdminCompletedProjectsExportAction
+  )
 
   useEffect(() => {
     getProjects({ search, page, limit: ADVISOR_PAGE_SIZE })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [search, page])
+
+  const exportCsv = async () => {
+    const res = await getProjectsForExport({ search })
+    if (!res?.success || !res.data) return
+    downloadCsv(
+      `completed-projects-${new Date().toISOString().slice(0, 10)}.csv`,
+      [
+        "Project title",
+        "Advisor",
+        "Students",
+        "Community / Channel / Space",
+        "Completion date"
+      ],
+      res.data.map((p) => [
+        p.title,
+        p.advisorName ?? "",
+        p.students.join("; "),
+        [p.communityName, p.channelName, p.spaceName]
+          .filter(Boolean)
+          .join(" / "),
+        formatDate(p.completedAt) ?? ""
+      ])
+    )
+  }
 
   // `result` is null until the first response arrives.
   const loading = isFetching || (!result && !fetchError)
@@ -62,10 +95,22 @@ export default function CompletedProjectsView() {
         description="Projects whose last milestone is done and verified, with or without closure feedback."
       />
 
-      <UrlSearchInput
-        label="Search projects"
-        placeholder="Search project title or advisor"
-      />
+      <div className="flex items-center gap-2">
+        <UrlSearchInput
+          label="Search projects"
+          placeholder="Search project title or advisor"
+        />
+        <Button
+          variant="outline"
+          size="sm"
+          className="gap-1.5"
+          onClick={exportCsv}
+          disabled={isExporting || pagination.total === 0}
+        >
+          <Download className="w-3.5 h-3.5" />
+          Export CSV
+        </Button>
+      </div>
 
       <Card className="min-w-0 overflow-hidden">
         <Table className="min-w-[60rem]">

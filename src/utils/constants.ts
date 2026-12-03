@@ -465,3 +465,11 @@ export const ADVISOR_REQUEST_PROPOSAL_ACCEPT = [
   ".docx",
   ...ADVISOR_REQUEST_PROPOSAL_ALLOWED_MIME_TYPES
 ].join(",")
+
+/**
+ * Admin table export actions pass this as the page size so a single call
+ * reuses the exact same filtered/paginated query and returns every matching
+ * row instead of one page — "unlimited" in practice, since no admin table in
+ * this product has remotely this many rows.
+ */
+export const EXPORT_ALL_LIMIT = 100_000
