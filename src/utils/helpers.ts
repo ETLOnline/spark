@@ -336,9 +336,21 @@ export const formatRelativeTime = (
 
 export const getUserRole = (
   user: SelectUser | null | undefined,
-  entity_id?: string
+  entity_id?: string,
+  // globalOnly: only the persona (GLOBAL) roles, each once — even for a
+  // super admin, whose SYSTEM role is otherwise returned instead
+  options?: { globalOnly?: boolean }
 ) => {
   if (!user) return undefined
+  if (options?.globalOnly) {
+    return [
+      ...new Set(
+        (user.roles ?? [])
+          .filter((ur) => ur.role?.role_type === "GLOBAL")
+          .map((ur) => ur.role!.name)
+      )
+    ]
+  }
   if (user.roles && user.roles.length > 0) {
     if (user.roles.some((ur) => ur.role?.role_type === "SYSTEM")) {
       return user.roles.flatMap((ur) =>
