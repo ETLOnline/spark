@@ -28,7 +28,15 @@ export async function GetAdminUsers(filters: GetAdminUsersFilters) {
     limit = 10
   } = filters
 
-  const whereClause: (SQLWrapper | SQL | undefined)[] = []
+  const whereClause: (SQLWrapper | SQL | undefined)[] = [
+    // Leave out internal admin accounts: Super_Admin with no GLOBAL role.
+    // A Super_Admin who also has a persona stays. Same rule as the users
+    // report (GetUserTotalsRaw), so the table matches the KPI cards.
+    sql`not (
+      exists (select 1 from user_roles ur join roles r on r.id = ur.role_id where ur.user_id = ${usersTable.unique_id} and r.role_type = 'SYSTEM' and r.name = 'Super_Admin')
+      and not exists (select 1 from user_roles ur join roles r on r.id = ur.role_id where ur.user_id = ${usersTable.unique_id} and r.role_type = 'GLOBAL')
+    )`
+  ]
   if (role) {
     whereClause.push(
       sql`exists (select 1 from user_roles ur join roles r on r.id = ur.role_id where ur.user_id = ${usersTable.unique_id} and r.role_type = 'GLOBAL' and r.name = ${role})`
