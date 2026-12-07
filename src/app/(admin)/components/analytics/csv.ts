@@ -13,7 +13,11 @@ export function downloadCsv(
     .map((row) => row.map(escapeCsvValue).join(","))
     .join("\n")
 
-  const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" })
+  // Leading BOM so Excel/Numbers/Sheets detect UTF-8 instead of falling back
+  // to a legacy codepage (Windows-1252 or MacRoman) and mangling non-ASCII
+  // characters like "·" into "Â·"/"¬∑".
+  const BOM = String.fromCharCode(0xfeff)
+  const blob = new Blob([BOM + csv], { type: "text/csv;charset=utf-8;" })
   const url = URL.createObjectURL(blob)
   const link = document.createElement("a")
   link.href = url
