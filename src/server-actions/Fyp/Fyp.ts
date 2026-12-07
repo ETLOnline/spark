@@ -1,6 +1,9 @@
 "use server"
 
 import { CreateServerAction } from ".."
+import { AuthUserAction } from "../User/AuthUserAction"
+import { isSuperAdmin } from "@/src/utils/helpers"
+import { EXPORT_ALL_LIMIT } from "@/src/utils/constants"
 import {
   GetFypAcademicYears,
   GetFypCommunityTitle,
@@ -210,6 +213,45 @@ export const GetFypSpacesAction = CreateServerAction(
       }
     } catch (error) {
       console.error("Error fetching FYP spaces:", error)
+      return { success: false, error }
+    }
+  }
+)
+
+/** Super Admin only: every FYP space matching the current filters, for CSV export — same query as GetFypSpacesAction, just unpaginated. */
+export const GetFypSpacesExportAction = CreateServerAction(
+  true,
+  async (filters: FypSpacesFilters = {}) => {
+    try {
+      const user = await AuthUserAction()
+      if (!user || !(await isSuperAdmin(user))) {
+        throw new Error("Forbidden", { cause: 403 })
+      }
+
+      const rows = await GetFypSpaces(filters, 1, EXPORT_ALL_LIMIT)
+
+      const spaces: FypSpace[] = rows.map((row) => ({
+        spaceId: row.space_id,
+        spaceSlug: row.space_slug,
+        channelSlug: row.channel_slug,
+        projectName: row.project_name,
+        universityId: row.community_id,
+        universityTitle: row.community_title,
+        domain: row.domain,
+        techStack: splitTechStack(row.tech_stack),
+        teamSize: Number(row.team_size),
+        industryAdvisor: joinName(
+          row.advisor_first_name,
+          row.advisor_last_name
+        ),
+        requestId: row.request_id,
+        requestStatus: row.request_status,
+        status: row.is_completed ? "completed" : "running"
+      }))
+
+      return { success: true, data: spaces }
+    } catch (error) {
+      console.error("Error exporting FYP spaces:", error)
       return { success: false, error }
     }
   }

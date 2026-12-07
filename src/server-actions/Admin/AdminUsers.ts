@@ -10,6 +10,7 @@ import { SelectUserByUniqueId } from "@/src/db/data-access/user/query"
 import { CreateServerAction } from ".."
 import { AuthUserAction } from "../User/AuthUserAction"
 import { isSuperAdmin } from "@/src/utils/helpers"
+import { EXPORT_ALL_LIMIT } from "@/src/utils/constants"
 
 // Only super admins can list, disable and enable users
 const getSuperAdmin = async () => {
@@ -18,6 +19,45 @@ const getSuperAdmin = async () => {
     throw new Error("Forbidden", { cause: 403 })
   }
   return user
+}
+
+/** Clerk's List Users endpoint caps `limit` at 500 per call, so a page of
+ * users is always one call, but an export's full result set needs chunking. */
+const CLERK_BATCH_SIZE = 500
+
+/** Last active is not stored in our DB, so it comes from Clerk, matched by external_auth_id. */
+async function attachLastActive<T extends { external_auth_id: string }>(
+  users: T[]
+): Promise<(T & { lastActive: string | null })[]> {
+  if (!users.length) return []
+
+  const clerk = await clerkClient()
+  const chunks: T[][] = []
+  for (let i = 0; i < users.length; i += CLERK_BATCH_SIZE) {
+    chunks.push(users.slice(i, i + CLERK_BATCH_SIZE))
+  }
+
+  const clerkUsers = (
+    await Promise.all(
+      chunks.map(async (chunk) => {
+        const { data } = await clerk.users.getUserList({
+          userId: chunk.map((u) => u.external_auth_id),
+          limit: chunk.length
+        })
+        return data
+      })
+    )
+  ).flat()
+
+  return users.map((user) => {
+    const lastActiveAt = clerkUsers.find(
+      (c) => c.id === user.external_auth_id
+    )?.lastActiveAt
+    return {
+      ...user,
+      lastActive: lastActiveAt ? new Date(lastActiveAt).toISOString() : null
+    }
+  })
 }
 
 // Users list for the admin Users page (super admins only)
@@ -29,36 +69,40 @@ export const GetAdminUsersAction = CreateServerAction(
 
       const { users, pagination } = await GetAdminUsers(filters)
 
-      // last active is not stored in our DB, so it comes from Clerk.
-      // Skipped for an empty page: an empty userId list returns every Clerk user.
-      const clerk = await clerkClient()
-      const { data: clerkUsers } = users.length
-        ? await clerk.users.getUserList({
-            userId: users.map((u) => u.external_auth_id),
-            limit: users.length
-          })
-        : { data: [] }
-
       return {
         success: true,
         data: {
-          users: users.map((user) => {
-            const lastActiveAt = clerkUsers.find(
-              (c) => c.id === user.external_auth_id
-            )?.lastActiveAt
-            return {
-              ...user,
-              lastActive: lastActiveAt
-                ? new Date(lastActiveAt).toISOString()
-                : null
-            }
-          }),
+          users: await attachLastActive(users),
           pagination
         }
       }
     } catch (error: any) {
       console.error("Error in GetAdminUsersAction:", error)
       return { success: false, error: error.message || "Failed to fetch users" }
+    }
+  }
+)
+
+/** Every user matching the current filters, for CSV export — same query as GetAdminUsersAction, just unpaginated. */
+export const GetAdminUsersExportAction = CreateServerAction(
+  true,
+  async (filters: Omit<GetAdminUsersFilters, "page" | "limit">) => {
+    try {
+      await getSuperAdmin()
+
+      const { users } = await GetAdminUsers({
+        ...filters,
+        page: 1,
+        limit: EXPORT_ALL_LIMIT
+      })
+
+      return { success: true, data: await attachLastActive(users) }
+    } catch (error: any) {
+      console.error("Error in GetAdminUsersExportAction:", error)
+      return {
+        success: false,
+        error: error.message || "Failed to export users"
+      }
     }
   }
 )

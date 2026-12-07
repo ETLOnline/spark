@@ -21,6 +21,7 @@ import {
 } from "@/src/types/Advisors/AdminAdvisors"
 import { MilestoneStatus } from "@/src/types/Milestone/Milestone"
 import { isAdvisorFilter } from "@/src/utils/adminAdvisors"
+import { EXPORT_ALL_LIMIT } from "@/src/utils/constants"
 
 // Read-only data behind the advisor KPI cards on /admin/analytics/advisors.
 
@@ -109,6 +110,46 @@ export const GetAdminAdvisorsListAction = CreateServerAction(
   }
 )
 
+/** Every advisor matching the current filter/search, for CSV export — same query as GetAdminAdvisorsListAction, just unpaginated. */
+export const GetAdminAdvisorsExportAction = CreateServerAction(
+  true,
+  async (input: {
+    filter: AdvisorFilter
+    search?: string
+  }): Promise<ActionResult<AdminAdvisorRow[]>> => {
+    try {
+      await getSuperAdmin()
+      const filter = isAdvisorFilter(input.filter) ? input.filter : "all"
+
+      const { advisors } = await GetAdminAdvisorsList({
+        filter,
+        search: input.search,
+        page: 1,
+        limit: EXPORT_ALL_LIMIT
+      })
+
+      return {
+        success: true,
+        data: advisors.map((r) => ({
+          id: r.id,
+          name: fullName(r.firstName, r.lastName) || r.email,
+          email: r.email,
+          linkedinUrl: r.linkedinUrl,
+          domains: r.domains,
+          activeProjects: Number(r.activeProjects),
+          completedProjects: Number(r.completedProjects)
+        }))
+      }
+    } catch (error) {
+      console.error("Error in GetAdminAdvisorsExportAction:", error)
+      return {
+        success: false,
+        error: errorMessage(error, "Failed to export advisors")
+      }
+    }
+  }
+)
+
 // ─── Completed projects ──────────────────────────────────────────────────────
 
 export const GetAdminCompletedProjectsAction = CreateServerAction(
@@ -150,6 +191,44 @@ export const GetAdminCompletedProjectsAction = CreateServerAction(
       return {
         success: false,
         error: errorMessage(error, "Failed to fetch completed projects")
+      }
+    }
+  }
+)
+
+/** Every completed FYP project matching the current search, for CSV export — same query as GetAdminCompletedProjectsAction, just unpaginated. */
+export const GetAdminCompletedProjectsExportAction = CreateServerAction(
+  true,
+  async (input: {
+    search?: string
+  }): Promise<ActionResult<AdminCompletedProjectRow[]>> => {
+    try {
+      await getSuperAdmin()
+
+      const { projects } = await GetAdminCompletedFypProjects({
+        search: input.search,
+        page: 1,
+        limit: EXPORT_ALL_LIMIT
+      })
+
+      return {
+        success: true,
+        data: projects.map((r) => ({
+          spaceId: r.spaceId,
+          title: r.requestTitle ?? r.spaceName,
+          advisorName: fullName(r.advisorFirstName, r.advisorLastName) || null,
+          students: (r.groupMembers ?? []).map((m) => m.name),
+          communityName: r.communityName,
+          channelName: r.channelName,
+          spaceName: r.spaceName,
+          completedAt: toIso(r.completedAt) ?? ""
+        }))
+      }
+    } catch (error) {
+      console.error("Error in GetAdminCompletedProjectsExportAction:", error)
+      return {
+        success: false,
+        error: errorMessage(error, "Failed to export completed projects")
       }
     }
   }

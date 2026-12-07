@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react"
 import Link from "next/link"
-import { ArrowLeft, Star } from "lucide-react"
+import { ArrowLeft, LayoutGrid, Star } from "lucide-react"
 import moment from "moment-timezone"
 import {
   Card,
@@ -158,6 +158,37 @@ export default function SessionDetailView({
                   {session.sessionType === "group" ? "Group" : "1:1"}
                 </p>
               </div>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardContent className="p-4 sm:p-5">
+              <CardDescription className="text-xs uppercase tracking-wide">
+                Mentorship space
+              </CardDescription>
+              {!session.space ? (
+                <p className="mt-1 text-sm italic text-muted-foreground">
+                  No Mentorship Space linked
+                </p>
+              ) : session.space.isArchived ? (
+                <div className="mt-1">
+                  <p className="inline-flex items-center gap-1.5 font-semibold text-muted-foreground break-all">
+                    <LayoutGrid className="h-4 w-4 shrink-0" />
+                    {session.space.name}
+                  </p>
+                  <p className="text-sm italic text-muted-foreground">
+                    This space has been archived
+                  </p>
+                </div>
+              ) : (
+                <Link
+                  href={session.space.href}
+                  className="mt-1 inline-flex items-center gap-1.5 font-semibold text-primary hover:underline break-all"
+                >
+                  <LayoutGrid className="h-4 w-4 shrink-0" />
+                  {session.space.name}
+                </Link>
+              )}
             </CardContent>
           </Card>
 

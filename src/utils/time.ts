@@ -15,9 +15,39 @@ export interface RecurrencePattern {
 }
 
 /** Last date (inclusive) this pattern can occur on. */
-function recurrenceEndDate(p: RecurrencePattern) {
+export function recurrenceEndDate(p: RecurrencePattern) {
   if (p.repeat_type === "none") return p.date
   return p.repeat_end_date ?? "9999-12-31"
+}
+
+/**
+ * Earliest date (YYYY-MM-DD) this pattern occurs on at or after
+ * `fromDateStr`, or null if the pattern has no occurrence left on/after that
+ * date (one-time slot already passed, or recurring series already ended).
+ * Date-only — callers needing time-of-day precision (e.g. "has today's
+ * occurrence already started") should combine the result with start_time
+ * and re-call with the next day's date string to roll forward.
+ */
+export function nextOccurrenceDate(
+  p: RecurrencePattern,
+  fromDateStr: string
+): string | null {
+  if (p.repeat_type === "none") {
+    return p.date >= fromDateStr ? p.date : null
+  }
+
+  const start = p.date > fromDateStr ? p.date : fromDateStr
+  const end = recurrenceEndDate(p)
+  if (start > end) return null
+  if (p.repeat_type === "daily") return start
+
+  // Weekly: first date >= start matching the anchor's day-of-week.
+  const anchorDow = moment(p.date, "YYYY-MM-DD").day()
+  const diff = (anchorDow - moment(start, "YYYY-MM-DD").day() + 7) % 7
+  const next = moment(start, "YYYY-MM-DD")
+    .add(diff, "days")
+    .format("YYYY-MM-DD")
+  return next <= end ? next : null
 }
 
 /**
@@ -54,4 +84,35 @@ export function countOccurrences(p: RecurrencePattern): number {
   )
   const step = p.repeat_type === "daily" ? 1 : 7
   return Math.max(1, Math.floor(days / step) + 1)
+}
+
+/**
+ * Every occurrence date (YYYY-MM-DD, ascending) this pattern has on or after
+ * `fromDateStr`, through its repeat_end_date — or a 1-year cap from
+ * `fromDateStr` if open-ended (no repeat_end_date), matching the cap already
+ * used for the "repeat until" picker (getRepeatUntilOptions in
+ * mentorCalendarUtils.ts). Empty array if the pattern has no occurrence
+ * left on/after `fromDateStr`.
+ */
+export function expandOccurrences(
+  p: RecurrencePattern,
+  fromDateStr: string
+): string[] {
+  const first = nextOccurrenceDate(p, fromDateStr)
+  if (!first) return []
+  if (p.repeat_type === "none") return [first]
+
+  const step = p.repeat_type === "daily" ? 1 : 7
+  const end =
+    p.repeat_end_date ??
+    moment(fromDateStr, "YYYY-MM-DD").add(1, "year").format("YYYY-MM-DD")
+  const endMoment = moment(end, "YYYY-MM-DD")
+
+  const dates: string[] = []
+  let cursor = moment(first, "YYYY-MM-DD")
+  while (!cursor.isAfter(endMoment)) {
+    dates.push(cursor.format("YYYY-MM-DD"))
+    cursor = cursor.clone().add(step, "days")
+  }
+  return dates
 }

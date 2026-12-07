@@ -7,6 +7,9 @@ export interface GetAdminUsersFilters {
   // users who haven't picked a persona yet (no GLOBAL role, not super admins)
   incompletePersona?: boolean
   verified?: boolean
+  // true = completed profile (same rule as the Completed profiles card),
+  // false = not completed (no profile row or is_profile_completed = 0)
+  profileCompleted?: boolean
   search?: string
   page?: number
   limit?: number
@@ -19,12 +22,21 @@ export async function GetAdminUsers(filters: GetAdminUsersFilters) {
     role,
     incompletePersona,
     verified,
+    profileCompleted,
     search,
     page = 1,
     limit = 10
   } = filters
 
-  const whereClause: (SQLWrapper | SQL | undefined)[] = []
+  const whereClause: (SQLWrapper | SQL | undefined)[] = [
+    // Leave out internal admin accounts: Super_Admin with no GLOBAL role.
+    // A Super_Admin who also has a persona stays. Same rule as the users
+    // report (GetUserTotalsRaw), so the table matches the KPI cards.
+    sql`not (
+      exists (select 1 from user_roles ur join roles r on r.id = ur.role_id where ur.user_id = ${usersTable.unique_id} and r.role_type = 'SYSTEM' and r.name = 'Super_Admin')
+      and not exists (select 1 from user_roles ur join roles r on r.id = ur.role_id where ur.user_id = ${usersTable.unique_id} and r.role_type = 'GLOBAL')
+    )`
+  ]
   if (role) {
     whereClause.push(
       sql`exists (select 1 from user_roles ur join roles r on r.id = ur.role_id where ur.user_id = ${usersTable.unique_id} and r.role_type = 'GLOBAL' and r.name = ${role})`
@@ -39,6 +51,10 @@ export async function GetAdminUsers(filters: GetAdminUsersFilters) {
   if (verified !== undefined) {
     const isVerified = sql`exists (select 1 from profile p where p.user_id = ${usersTable.unique_id} and p.verified)`
     whereClause.push(verified ? isVerified : sql`not ${isVerified}`)
+  }
+  if (profileCompleted !== undefined) {
+    const isCompleted = sql`exists (select 1 from profile p where p.user_id = ${usersTable.unique_id} and p.is_profile_completed <> 0)`
+    whereClause.push(profileCompleted ? isCompleted : sql`not ${isCompleted}`)
   }
   if (search?.trim()) {
     const term = `%${search.trim()}%`

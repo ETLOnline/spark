@@ -4,7 +4,7 @@ import { useEffect, useState } from "react"
 import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
 import { useDebouncedCallback } from "use-debounce"
-import { ArrowLeft, Eye, Search } from "lucide-react"
+import { ArrowLeft, Download, Eye, Search } from "lucide-react"
 import { Button } from "@/src/components/ui/button"
 import { Card, CardContent } from "@/src/components/ui/card"
 import { Input } from "@/src/components/ui/input"
@@ -22,8 +22,12 @@ import NoDataCard from "@/src/components/Dashboard/Channels/ChannelDetails/NoDat
 import PaginationComponent from "@/src/components/common/Pagination"
 import type { PaginationType } from "@/src/components/common/types/pagination.type"
 import { useServerAction } from "@/src/hooks/useServerAction"
-import { GetFypSpacesAction } from "@/src/server-actions/Fyp/Fyp"
+import {
+  GetFypSpacesAction,
+  GetFypSpacesExportAction
+} from "@/src/server-actions/Fyp/Fyp"
 import type { FypSpace } from "@/src/types/Fyp/Fyp"
+import { downloadCsv } from "../csv"
 
 export default function CompletedFypsListView() {
   const router = useRouter()
@@ -36,6 +40,9 @@ export default function CompletedFypsListView() {
   const [pagination, setPagination] = useState<PaginationType>()
 
   const [loading, , , fetchDirectory] = useServerAction(GetFypSpacesAction)
+  const [exporting, , , fetchForExport] = useServerAction(
+    GetFypSpacesExportAction
+  )
 
   useEffect(() => {
     fetchDirectory(
@@ -58,6 +65,25 @@ export default function CompletedFypsListView() {
     router.replace(`?${params.toString()}`, { scroll: false })
   }, 400)
 
+  const exportCsv = async () => {
+    const res = await fetchForExport({
+      status: "completed",
+      searchTerm: searchTerm || undefined
+    })
+    if (!res?.success || !res.data) return
+    downloadCsv(
+      `completed-fyps-${new Date().toISOString().slice(0, 10)}.csv`,
+      ["FYP title", "University", "Advisor", "Domain", "Students"],
+      res.data.map((p) => [
+        p.projectName,
+        p.universityTitle ?? "",
+        p.industryAdvisor ?? "",
+        p.domain ?? "",
+        p.teamSize
+      ])
+    )
+  }
+
   return (
     <div className="flex flex-col gap-4 sm:gap-6 p-1 py-4 sm:p-4 lg:p-6 w-full min-w-0">
       <div className="flex items-center gap-3">
@@ -76,7 +102,7 @@ export default function CompletedFypsListView() {
       </div>
 
       <Card>
-        <CardContent className="p-4 sm:p-5">
+        <CardContent className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="relative sm:w-80">
             <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
             <Input
@@ -89,6 +115,16 @@ export default function CompletedFypsListView() {
               }}
             />
           </div>
+          <Button
+            variant="outline"
+            size="sm"
+            className="gap-1.5"
+            onClick={exportCsv}
+            disabled={exporting || (pagination?.total ?? 0) === 0}
+          >
+            <Download className="w-3.5 h-3.5" />
+            Export CSV
+          </Button>
         </CardContent>
       </Card>
 
