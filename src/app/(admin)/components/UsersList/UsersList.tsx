@@ -151,7 +151,9 @@ export function UsersList({ role, incompletePersona }: UsersListProps) {
       res.data.map((user) => [
         FormatUserName(user.first_name, user.last_name),
         user.email,
-        getUserRole(user)?.filter(Boolean).join("; ") || "",
+        getUserRole(user, undefined, { globalOnly: true })
+          ?.filter(Boolean)
+          .join("; ") || "",
         user.profile?.institute?.trim() || "",
         user.profile?.company?.trim() || "",
         user.lastActive
