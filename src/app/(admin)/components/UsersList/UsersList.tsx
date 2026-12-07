@@ -149,7 +149,9 @@ export function UsersList({ role, incompletePersona }: UsersListProps) {
       res.data.map((user) => [
         FormatUserName(user.first_name, user.last_name),
         user.email,
-        getUserRole(user, undefined, { globalOnly: true })?.join("; ") ?? "",
+        getUserRole(user, undefined, { globalOnly: true })
+          ?.filter(Boolean)
+          .join("; ") ?? "",
         user.lastActive
           ? moment(user.lastActive).format("MMM D, YYYY")
           : "Never",
@@ -288,9 +290,9 @@ export function UsersList({ role, incompletePersona }: UsersListProps) {
                       </TableCell>
                       <TableCell>
                         <span className="whitespace-nowrap">
-                          {getUserRole(user, undefined, {
-                            globalOnly: true
-                          })?.join(", ") || "—"}
+                          {getUserRole(user, undefined, { globalOnly: true })
+                            ?.filter(Boolean)
+                            .join(", ") || "—"}
                         </span>
                       </TableCell>
                       {/* profile.institute, from the Education step of profile completion */}
