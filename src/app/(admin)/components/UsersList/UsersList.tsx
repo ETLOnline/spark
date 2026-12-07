@@ -141,6 +141,8 @@ export function UsersList({ role, incompletePersona }: UsersListProps) {
         "Name",
         "Email",
         "Role",
+        "Institute",
+        "Company",
         "Last active",
         "Verification",
         "LinkedIn",
@@ -150,6 +152,8 @@ export function UsersList({ role, incompletePersona }: UsersListProps) {
         FormatUserName(user.first_name, user.last_name),
         user.email,
         getUserRole(user)?.filter(Boolean).join("; ") || "",
+        user.profile?.institute?.trim() || "",
+        user.profile?.company?.trim() || "",
         user.lastActive
           ? moment(user.lastActive).format("MMM D, YYYY")
           : "Never",
