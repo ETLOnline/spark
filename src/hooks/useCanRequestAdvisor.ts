@@ -22,5 +22,5 @@ export function useCanRequestAdvisor(
     ? globalPermissionChecker.canAccess("fyp.can_request_advisor")
     : false
 
-  return (isFypEnabled === true && canEditDetails) || canRequestAdvisor
+  return isFypEnabled === true && (canEditDetails || canRequestAdvisor)
 }
