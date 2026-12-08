@@ -132,11 +132,7 @@ export type RawMentorTotalsRow = RawNumeric<
   Pick<MentorshipReport, "total" | "active" | "verified">
 >
 
-export type RawAvailabilityRow = RawNumeric<MentorshipReport["availability"]>
-
 export type RawSessionsRow = RawNumeric<MentorshipReport["sessions"]>
-
-export type RawFeedbackRow = RawNumeric<MentorshipReport["feedback"]>
 
 /** Flattened (sessions_total/sessions_completed/... as flat keys) + first_name/last_name instead of user_name — not 1:1 derivable. */
 export interface RawMentorRankingRow {

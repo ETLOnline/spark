@@ -1363,7 +1363,8 @@ export async function GetSessionById(sessionId: number) {
     where: eq(sessionRequestsTable.id, sessionId),
     with: {
       mentor: { with: { profile: true } },
-      mentee: true
+      mentee: true,
+      space: { with: { channel: true } }
     }
   })
   if (!session || !session.mentor || !session.mentee) return null
@@ -1371,6 +1372,43 @@ export async function GetSessionById(sessionId: number) {
   const feedback = await db.query.mentorshipFeedbackTable.findMany({
     where: eq(mentorshipFeedbackTable.session_request_id, sessionId)
   })
+
+  // Sessions accepted before space_id was saved have no linked space; fall
+  // back to the shared mentor-owned space the mentee belongs to — same
+  // resolution the profile engagements use (GetEngagementsAction).
+  let space: SpaceBasic | null = session.space
+  let spaceChannelSlug: string | null =
+    session.space?.channel?.channel_slug ?? null
+  if (!space) {
+    const fallback = await GetSharedSpacesForSessions([
+      {
+        sessionId: session.id,
+        mentorId: session.mentor_id,
+        menteeId: session.mentee_id
+      }
+    ])
+    space = fallback[session.id] ?? null
+    spaceChannelSlug = null // fallback only returns independent spaces
+  }
+
+  // Archived if this row was archived (legacy rows carry the flag without a
+  // space_id), or the space's owner mentor archived it on *any* row linked
+  // to it — same rule as GetEngagementsForUser / spaces excludeArchived.
+  let isSpaceArchived = !!session.is_space_archived
+  if (space && !isSpaceArchived) {
+    const [archivedRow] = await db
+      .select({ id: sessionRequestsTable.id })
+      .from(sessionRequestsTable)
+      .where(
+        and(
+          eq(sessionRequestsTable.space_id, space.id),
+          eq(sessionRequestsTable.mentor_id, space.created_by),
+          eq(sessionRequestsTable.is_space_archived, true)
+        )
+      )
+      .limit(1)
+    isSpaceArchived = !!archivedRow
+  }
 
   const mentorConfirmed = !!(
     session.attendee_confirmations as Record<string, string> | null
@@ -1391,20 +1429,28 @@ export async function GetSessionById(sessionId: number) {
     session,
     mentor: session.mentor,
     mentee: session.mentee,
+    space,
+    spaceChannelSlug,
+    isSpaceArchived,
     status,
     feedback
   }
 }
 
-export async function GetAvailabilitySlotsList(
-  page: number = 1,
-  limit: number = 10
-): Promise<RawAvailabilitySlotRow[]> {
-  const offset = (page - 1) * limit
-
+/**
+ * Every active availability slot definition, across all mentors. Expiry
+ * (one-time slots whose date/time has passed, recurring series whose
+ * repeat_end_date has passed) and mentor-wise grouping/sorting are business
+ * rules computed in GetAvailabilitySlotsListAction, not here — this stays
+ * data access only.
+ */
+export async function GetAvailabilitySlotsList(): Promise<
+  RawAvailabilitySlotRow[]
+> {
   const rows = await db
     .select({
       id: mentorAvailabilityTable.id,
+      mentor_id: mentorAvailabilityTable.mentor_id,
       mentor_first_name: usersTable.first_name,
       mentor_last_name: usersTable.last_name,
       mentor_email: usersTable.email,
@@ -1413,7 +1459,7 @@ export async function GetAvailabilitySlotsList(
       end_time: mentorAvailabilityTable.end_time,
       session_type: mentorAvailabilityTable.session_type,
       repeat_type: mentorAvailabilityTable.repeat_type,
-      total_count: sql<number>`count(*) over()`
+      repeat_end_date: mentorAvailabilityTable.repeat_end_date
     })
     .from(mentorAvailabilityTable)
     .innerJoin(
@@ -1422,11 +1468,9 @@ export async function GetAvailabilitySlotsList(
     )
     .where(eq(mentorAvailabilityTable.is_active, true))
     .orderBy(
-      desc(mentorAvailabilityTable.date),
+      asc(mentorAvailabilityTable.date),
       asc(mentorAvailabilityTable.start_time)
     )
-    .limit(limit)
-    .offset(offset)
 
   return rows as unknown as RawAvailabilitySlotRow[]
 }

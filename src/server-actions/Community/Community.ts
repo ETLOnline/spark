@@ -33,6 +33,7 @@ import {
 import pusherServer from "@/src/services/realtime/pusherServer"
 import { deleteRoleBasedOnEntityType } from "../CommonHelper/Helper"
 import { isSuperAdmin } from "@/src/utils/helpers"
+import { EXPORT_ALL_LIMIT } from "@/src/utils/constants"
 
 export const CreateCommunityAction = CreateServerAction(
   true,
@@ -461,6 +462,42 @@ export const GetAdminCommunitiesListAction = CreateServerAction(
       return {
         success: false,
         error: error.message || "Failed to fetch communities."
+      }
+    }
+  }
+)
+
+/** Super Admin only: every community matching the current search, for CSV export — same query/filters/shape as GetAdminCommunitiesListAction, just unpaginated. */
+export const GetAdminCommunitiesExportAction = CreateServerAction(
+  true,
+  async ({ searchTerm }: { searchTerm?: string }) => {
+    try {
+      const user = await AuthUserAction()
+      if (!user || !(await isSuperAdmin(user))) {
+        throw new Error("Forbidden", { cause: 403 })
+      }
+      const { communities } = await GetCommunities(
+        user,
+        { searchTerm, sortBy: "newest" },
+        1,
+        EXPORT_ALL_LIMIT
+      )
+      const items: AdminCommunityListItem[] = communities.map((c) => ({
+        id: c.id,
+        title: c.title,
+        slug: c.slug,
+        visibility: c.type === "public" ? "public" : "private",
+        category: c.category?.name ?? null,
+        fyp_enabled: !!c.is_FYP_enable,
+        total_members: c.communityMembers?.length ?? 0,
+        created_at: c.created_at ?? null
+      }))
+      return { success: true, data: items }
+    } catch (error: any) {
+      console.error("Error in GetAdminCommunitiesExportAction:", error)
+      return {
+        success: false,
+        error: error.message || "Failed to export communities."
       }
     }
   }

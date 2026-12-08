@@ -31,7 +31,8 @@ import type { PaginationType } from "@/src/components/common/types/pagination.ty
 import { useServerAction } from "@/src/hooks/useServerAction"
 import {
   GetFypCommunityTitleAction,
-  GetFypSpacesAction
+  GetFypSpacesAction,
+  GetFypSpacesExportAction
 } from "@/src/server-actions/Fyp/Fyp"
 import { GetAllTAgsAction } from "@/src/server-actions/Tag/Tag"
 import type { FypBucket, FypSpace } from "@/src/types/Fyp/Fyp"
@@ -62,6 +63,9 @@ export default function FypCommunityDirectoryView({
 
   const [directoryLoading, , , fetchDirectory] =
     useServerAction(GetFypSpacesAction)
+  const [exporting, , , fetchForExport] = useServerAction(
+    GetFypSpacesExportAction
+  )
   const [, , , fetchCommunityTitle] = useServerAction(
     GetFypCommunityTitleAction
   )
@@ -123,11 +127,18 @@ export default function FypCommunityDirectoryView({
     router.replace(`?${params.toString()}`, { scroll: false })
   }
 
-  const exportCsv = () => {
+  const exportCsv = async () => {
+    const res = await fetchForExport({
+      communityId,
+      domainTagId: domain !== ALL ? Number(domain) : undefined,
+      searchTerm: searchTerm || undefined,
+      status: status !== ALL ? (status as FypBucket) : undefined
+    })
+    if (!res?.success || !res.data) return
     downloadCsv(
       `fyp-directory-${new Date().toISOString().slice(0, 10)}.csv`,
       ["Project", "Status", "Domain", "Tech stack", "Advisor", "Team"],
-      projects.map((p) => [
+      res.data.map((p) => [
         p.projectName,
         p.status === "completed" ? "Completed" : "Running",
         p.domain ?? "",
@@ -208,7 +219,7 @@ export default function FypCommunityDirectoryView({
             variant="outline"
             className="gap-1.5"
             onClick={exportCsv}
-            disabled={projects.length === 0}
+            disabled={exporting || (pagination?.total ?? 0) === 0}
           >
             <Download className="w-3.5 h-3.5" />
             Export CSV
