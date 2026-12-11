@@ -4,6 +4,7 @@ import {
   Beaker,
   Boxes,
   Calendar,
+  CalendarClock,
   Inbox,
   LayoutDashboard,
   LifeBuoy,
@@ -87,6 +88,14 @@ export const siteRoutes: SiteRoutes = {
       url: "/profile/advisor-requests",
       icon: Inbox,
       permission: "advisory.advisor.view_requests"
+    },
+    {
+      // Same page + permission as the "Session Requests" button on the
+      // mentor's profile (and the page's own guard)
+      title: "Mentoring Requests",
+      url: "/profile/session-requests",
+      icon: CalendarClock,
+      permission: "mentorship.add_availibility"
     }
   ],
   testNav: [
