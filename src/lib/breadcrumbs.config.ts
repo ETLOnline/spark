@@ -36,6 +36,8 @@ export interface BreadcrumbConfigItem {
         segmentHref: string,
         params: Record<string, string | string[]>
       ) => string)
+  // false = plain text, not a link (segment has no page of its own)
+  clickable?: boolean
   dynamicLabelFetcher?: (
     slugOrId: string,
     allParams?: Record<string, string | string[]>,
@@ -295,30 +297,22 @@ export const breadcrumbConfig: BreadcrumbConfigItem[] = [
     label: "Admin",
     children: [
       {
-        path: "/admin",
-        label: "Dashboard",
+        path: "/roles",
+        label: "Roles",
         children: [
           {
-            path: "/roles",
-            label: "Roles",
+            path: "/[id]",
+            // No /admin/roles/[id] page — only /edit and /assign-users
+            clickable: false,
+            dynamicLabelFetcher: async (roleId: string) => {
+              const role = await GetRoleWithPermissionsAction(Number(roleId))
+              return role?.data?.name || `Role ${roleId}`
+            },
             children: [
-              {
-                path: "/[id]",
-                dynamicLabelFetcher: async (roleId: string) => {
-                  const role = await GetRoleWithPermissionsAction(
-                    Number(roleId)
-                  )
-                  return role?.data?.name || `Role ${roleId}`
-                },
-                children: [
-                  { path: "/assign-users", label: "Assign Users" },
-                  { path: "/edit", label: "Edit" }
-                ]
-              }
+              { path: "/assign-users", label: "Assign Users" },
+              { path: "/edit", label: "Edit" }
             ]
-          },
-          { path: "/users", label: "Users" },
-          { path: "/settings", label: "Settings" }
+          }
         ]
       },
       {

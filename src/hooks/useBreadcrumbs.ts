@@ -11,6 +11,7 @@ interface BreadcrumbItem {
   label: string
   href: string
   isCurrent: boolean
+  clickable?: boolean
 }
 
 const buildBreadcrumbsFromConfig = async (
@@ -102,7 +103,8 @@ const buildBreadcrumbsFromConfig = async (
           typeof matchedConfigItem.href === "function"
             ? matchedConfigItem.href(segmentHref, params)
             : matchedConfigItem.href || segmentHref,
-        isCurrent: false
+        isCurrent: false,
+        clickable: matchedConfigItem.clickable
       })
     }
 

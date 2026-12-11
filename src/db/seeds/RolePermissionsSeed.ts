@@ -77,6 +77,10 @@ const userRolePermissions = [
         actions: [permissions.fyp.milestoneArtifactDelete]
       },
       {
+        namespace: "mentorship",
+        actions: [permissions.mentorship.addAvailability]
+      },
+      {
         namespace: "advisory",
         actions: [
           permissions.advisory.canReceiveAdvisorRequest,
@@ -91,27 +95,6 @@ const userRolePermissions = [
           permissions.advisory.advisorAccept,
           permissions.advisory.advisorReject
         ]
-      }
-    ]
-  },
-  {
-    role_slug: "mentor",
-    permissions: [
-      {
-        namespace: "chat",
-        actions: [permissions.chat.create, permissions.chat.view]
-      },
-      {
-        namespace: "events",
-        actions: [permissions.events.view]
-      },
-      {
-        namespace: "posting",
-        actions: [permissions.posting.create, permissions.posting.view]
-      },
-      {
-        namespace: "mentorship",
-        actions: [permissions.mentorship.addAvailability]
       }
     ]
   },
@@ -261,18 +244,18 @@ const userRolePermissions = [
         ]
       },
       {
+        // No canReceiveAdvisorRequest: advisor requests are routed only to
+        // users holding it through a GLOBAL role (e.g. Industry Partner), never
+        // to space creators/admins.
         namespace: "advisory",
         actions: [
-          permissions.advisory.canReceiveAdvisorRequest,
           permissions.advisory.milestoneCreate,
           permissions.advisory.milestoneUpdate,
           permissions.advisory.milestoneDelete,
           permissions.advisory.milestoneVerify,
           permissions.advisory.milestoneRevert,
           permissions.advisory.advisorViewRequests,
-          permissions.advisory.advisorViewDetails,
-          permissions.advisory.advisorAccept,
-          permissions.advisory.advisorReject
+          permissions.advisory.advisorViewDetails
         ]
       },
       {
