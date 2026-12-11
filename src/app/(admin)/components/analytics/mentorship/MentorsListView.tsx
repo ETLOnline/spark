@@ -112,7 +112,7 @@ export default function MentorsListView() {
         <div>
           <h1 className="text-xl sm:text-2xl font-semibold">Mentors</h1>
           <p className="text-sm text-muted-foreground mt-1">
-            Everyone registered with the Mentor role.
+            Everyone with mentorship enabled (e.g. Industry Professionals).
           </p>
         </div>
       </div>
