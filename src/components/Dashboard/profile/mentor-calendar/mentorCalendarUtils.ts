@@ -1,8 +1,107 @@
 import moment from "moment-timezone"
-import { SelectMentorAvailability, SelectSessionRequest } from "@/src/db/schema"
+import {
+  SelectMentorAvailabilitySlot,
+  SelectSessionRequest
+} from "@/src/db/schema"
 import { DAYS } from "@/src/utils/constants"
 import { MIN_DURATION_MINS, recurrencesOverlap, toMins } from "@/src/utils/time"
 import { cn } from "@/src/lib/utils"
+
+/** A mentor_availability_slots row as the calendar UI actually works with it
+ * — start_time/end_time converted from stored UTC to the mentor's local
+ * "HH:mm" via splitUtcToLocal, with `date` (the local calendar date of this
+ * occurrence/anchor) added alongside. start_time_utc/end_time_utc retain the
+ * RAW, untouched stored values — required to resend an unedited slot
+ * byte-for-byte on save (see serializeSlots in MentorCalendar.tsx): deriving
+ * local HH:mm then reconverting it via toUtcStorage is only lossless when
+ * the SAME zone is used both ways, which isn't guaranteed if the mentor's
+ * current profile.timezone has drifted since this slot was last saved. */
+export type LocalAvailabilitySlot = Omit<
+  SelectMentorAvailabilitySlot,
+  "start_time" | "end_time"
+> & {
+  date: string
+  start_time: string
+  end_time: string
+  start_time_utc: string
+  end_time_utc: string
+}
+
+// ── Shared UTC <-> local conversion (mentor_availability_slots) ─────────────────
+// One pair of functions, used everywhere a time is saved or displayed, so
+// there's exactly one place this conversion could ever be wrong.
+
+/** Local wall-clock date + time, in `timezone` -> UTC datetime string to
+ * store, styled like created_at/updated_at (e.g. "2026-12-10 14:00:00.000000+00"). */
+export function toUtcStorage(
+  localDate: string,
+  localTime: string,
+  timezone: string
+): string {
+  return (
+    moment
+      .tz(`${localDate} ${localTime}`, "YYYY-MM-DD HH:mm", timezone)
+      .utc()
+      .format("YYYY-MM-DD HH:mm:ss.SSS") + "000+00"
+  )
+}
+
+/** Stored UTC datetime string -> local date/time pieces in `timezone` —
+ * always pass the relevant profile's own timezone explicitly; the browser-
+ * guess default is only a last-resort fallback. */
+export function splitUtcToLocal(
+  utcValue: string,
+  timezone: string = moment.tz.guess()
+): { date: string; time: string } {
+  const local = moment
+    .utc(utcValue, "YYYY-MM-DD HH:mm:ss.SSSSSS+00")
+    .tz(timezone)
+  return { date: local.format("YYYY-MM-DD"), time: local.format("HH:mm") }
+}
+
+/** The single, shared conversion used everywhere a session_request's time
+ * needs to agree with the current viewer's own zone — whether that's
+ * displaying it (Engagements, Session Requests) or comparing it against an
+ * availability slot occurrence (already resolved to viewerTimezone via
+ * getSlotsForDate/resolveSlotForDate). start_at/end_at (true UTC) are only
+ * populated for requests created after that column existed; falls back to
+ * the legacy, zone-frozen session_date/start_time/end_time for any row still
+ * missing them. Re-deriving from the SAME start_at/end_at here is what keeps
+ * display and comparison from ever silently disagreeing with each other. */
+export function toViewerZoneRequest<T extends SelectSessionRequest>(
+  r: T,
+  viewerTimezone: string
+): T {
+  if (!r.start_at) return r
+  const start = splitUtcToLocal(r.start_at, viewerTimezone)
+  const end = r.end_at ? splitUtcToLocal(r.end_at, viewerTimezone) : start
+  return {
+    ...r,
+    session_date: start.date,
+    start_time: start.time,
+    end_time: end.time
+  }
+}
+
+/**
+ * Detects whether the mentor's upcoming availability was last saved under a
+ * different zone than their current profile.timezone. On the next save,
+ * every slot dated `todayStr` or later gets its `timezone` label refreshed
+ * to `currentTimezone` — the underlying UTC start_time/end_time never
+ * changes, only which zone this row is understood to be set in. Past-dated
+ * slots are never touched. Returns the previous zone if drift is detected,
+ * so the caller can confirm with the mentor before saving; null otherwise.
+ */
+export function detectTimezoneDrift(
+  slots: Pick<LocalAvailabilitySlot, "date" | "timezone">[],
+  currentTimezone: string,
+  todayStr: string
+): { previousTimezone: string } | null {
+  const drifted = slots.find(
+    (s) => s.date >= todayStr && s.timezone && s.timezone !== currentTimezone
+  )
+  return drifted ? { previousTimezone: drifted.timezone } : null
+}
 
 /** True if a session request's own recurrence (one-time/daily/weekly) includes `dateStr`. */
 function requestAppliesToDate(r: SelectSessionRequest, dateStr: string) {
@@ -40,7 +139,7 @@ export function formatDuration(mins: number) {
 
 /** Start times a mentee can pick, stepped every MIN_DURATION_MINS — excludes any step that overlaps an already-booked range. */
 export function getStartTimeOptions(
-  slot: SelectMentorAvailability,
+  slot: LocalAvailabilitySlot,
   bookedRanges: TimeRange[] = []
 ) {
   const options: string[] = []
@@ -61,7 +160,7 @@ export function getStartTimeOptions(
 
 /** Durations that fit between `startTime` and the slot's end (or the next booked range, whichever comes first), in MIN_DURATION_MINS steps. */
 export function getDurationOptions(
-  slot: SelectMentorAvailability,
+  slot: LocalAvailabilitySlot,
   startTime: string,
   bookedRanges: TimeRange[] = []
 ) {
@@ -78,30 +177,110 @@ export function getDurationOptions(
   return options
 }
 
-/** Returns true if this slot should appear on `date`. */
-export function slotAppliesToDate(
-  slot: SelectMentorAvailability,
-  date: Date
+/** Does `candidateDateStr` (a calendar date in the SLOT's own canonical
+ * zone) match this slot's recurrence pattern — independent of any zone
+ * conversion, DST, or viewer. `slot.date` here must be the slot's own
+ * canonical anchor date (as stored, not an occurrence-corrected one). */
+function matchesRecurrencePattern(
+  slot: Pick<LocalAvailabilitySlot, "date" | "repeat_type" | "repeat_end_date">,
+  candidateDateStr: string
 ): boolean {
   if (!slot.date) return false
   const anchor = moment(slot.date, "YYYY-MM-DD")
-  const d = moment(date).startOf("day")
+  const d = moment(candidateDateStr, "YYYY-MM-DD")
 
   if (d.isBefore(anchor)) return false
-
   if (slot.repeat_end_date) {
     const endDate = moment(slot.repeat_end_date, "YYYY-MM-DD")
     if (d.isAfter(endDate)) return false
   }
 
-  if (slot.repeat_type === "none") return d.format("YYYY-MM-DD") === slot.date
+  if (slot.repeat_type === "none") return candidateDateStr === slot.date
   if (slot.repeat_type === "daily") return true
   if (slot.repeat_type === "weekly") return d.day() === anchor.day()
   return false
 }
 
-export function getSlotsForDate(slots: SelectMentorAvailability[], date: Date) {
-  return slots.filter((s) => slotAppliesToDate(s, date))
+/**
+ * Returns `slot` with start_time/end_time/date recomputed for its occurrence
+ * on `candidateSlotZoneDate` (a calendar date in the slot's OWN zone),
+ * converted to `viewerTimezone` for display — or null if the recurrence
+ * pattern doesn't actually include that date. Recomputing per-occurrence
+ * (rather than reusing one frozen conversion for the whole series) is what
+ * makes this DST-correct: the slot's own zone's UTC offset for "09:00" can
+ * differ between occurrences that fall on opposite sides of a DST
+ * transition, so each occurrence needs its own fresh UTC instant.
+ */
+function resolveOccurrence(
+  slot: LocalAvailabilitySlot,
+  candidateSlotZoneDate: string,
+  viewerTimezone: string
+): LocalAvailabilitySlot | null {
+  if (!matchesRecurrencePattern(slot, candidateSlotZoneDate)) return null
+  const slotTimezone = slot.timezone || "Asia/Karachi"
+  const startUtc = toUtcStorage(
+    candidateSlotZoneDate,
+    slot.start_time,
+    slotTimezone
+  )
+  const endUtc = toUtcStorage(
+    candidateSlotZoneDate,
+    slot.end_time,
+    slotTimezone
+  )
+  const start = splitUtcToLocal(startUtc, viewerTimezone)
+  const end = splitUtcToLocal(endUtc, viewerTimezone)
+  return {
+    ...slot,
+    date: start.date,
+    start_time: start.time,
+    end_time: end.time
+  }
+}
+
+/** Returns this slot's occurrence landing on `date` (in `viewerTimezone`
+ * terms), with start_time/end_time/date already converted for display — or
+ * null if no occurrence of this slot falls on `date` for this viewer.
+ * Searches ±1 day in the slot's own zone, since a timezone difference
+ * between the slot's zone and the viewer's can only ever shift which
+ * calendar day an occurrence lands on by at most one day either way. */
+export function resolveSlotForDate(
+  slot: LocalAvailabilitySlot,
+  date: Date,
+  viewerTimezone: string
+): LocalAvailabilitySlot | null {
+  const dateStr = moment(date).format("YYYY-MM-DD")
+  for (const offset of [0, -1, 1]) {
+    const candidate = moment(dateStr, "YYYY-MM-DD")
+      .add(offset, "days")
+      .format("YYYY-MM-DD")
+    const resolved = resolveOccurrence(slot, candidate, viewerTimezone)
+    if (resolved && resolved.date === dateStr) return resolved
+  }
+  return null
+}
+
+/** Returns true if this slot should appear on `date`, as seen by someone in `viewerTimezone`. */
+export function slotAppliesToDate(
+  slot: LocalAvailabilitySlot,
+  date: Date,
+  viewerTimezone: string
+): boolean {
+  return resolveSlotForDate(slot, date, viewerTimezone) !== null
+}
+
+/** Every slot occurrence landing on `date` for a viewer in `viewerTimezone`
+ * — each returned slot's start_time/end_time/date are that SPECIFIC
+ * occurrence's values (DST-correct), ready to render or match against
+ * directly; callers never need to re-derive per-occurrence times themselves. */
+export function getSlotsForDate(
+  slots: LocalAvailabilitySlot[],
+  date: Date,
+  viewerTimezone: string
+): LocalAvailabilitySlot[] {
+  return slots
+    .map((s) => resolveSlotForDate(s, date, viewerTimezone))
+    .filter((s): s is LocalAvailabilitySlot => s !== null)
 }
 
 /** True if `date` is strictly before today (date-level, ignoring time-of-day). */
@@ -115,7 +294,7 @@ export function minAllowedStartMinsFor(date: Date): number {
   return moment().hours() * 60 + moment().minutes()
 }
 
-export function repeatLabel(slot: SelectMentorAvailability) {
+export function repeatLabel(slot: LocalAvailabilitySlot) {
   if (slot.repeat_type === "weekly")
     return `Every ${DAYS[moment(slot.date, "YYYY-MM-DD").day()]}`
   if (slot.repeat_type === "daily") return "Every day"
@@ -140,7 +319,7 @@ export function nextOccurrence(fromDateStr: string, targetDow: number): string {
  * Used to restrict the "Repeat until" picker to dates that actually exist
  * for this slot, since a plain date input can't disable arbitrary days. */
 export function getRepeatUntilOptions(
-  slot: SelectMentorAvailability,
+  slot: LocalAvailabilitySlot,
   anchorDateStr: string
 ): string[] {
   if (slot.repeat_type === "none") return []
@@ -181,7 +360,7 @@ export function toggleItemCls(
 
 /** The viewer's own pending or resubmitted request overlapping this slot's window on this date. */
 export function myPendingRequestFor(
-  slot: SelectMentorAvailability,
+  slot: LocalAvailabilitySlot,
   date: Date,
   myRequests: SelectSessionRequest[]
 ) {
@@ -199,7 +378,7 @@ export function myPendingRequestFor(
 
 /** The viewer's own slot_suggested request on the original date — shown as "Rescheduled". */
 export function myRescheduledRequestFor(
-  slot: SelectMentorAvailability,
+  slot: LocalAvailabilitySlot,
   date: Date,
   myRequests: SelectSessionRequest[]
 ) {
@@ -227,7 +406,7 @@ export function formatSuggestedSlotDates(request: SelectSessionRequest) {
 
 /** The viewer's own rejected request overlapping this slot's window on this date. */
 export function myRejectedRequestFor(
-  slot: SelectMentorAvailability,
+  slot: LocalAvailabilitySlot,
   date: Date,
   myRequests: SelectSessionRequest[]
 ) {
@@ -246,7 +425,7 @@ export function myRejectedRequestFor(
 /** Every accepted booking THIS mentee has within the slot's window on this
  * date — a mentee can hold more than one confirmed hour in a longer slot. */
 export function myAcceptedRequestsFor(
-  slot: SelectMentorAvailability,
+  slot: LocalAvailabilitySlot,
   date: Date,
   myRequests: SelectSessionRequest[]
 ) {
@@ -266,7 +445,7 @@ export function myAcceptedRequestsFor(
  * a viewer can see which specific hours are already taken, not just a
  * blanket "Booked" once every hour is gone. */
 export function othersBookedRequestsFor(
-  slot: SelectMentorAvailability,
+  slot: LocalAvailabilitySlot,
   date: Date,
   myRequests: SelectSessionRequest[],
   bookedRequests: SelectSessionRequest[]
@@ -291,7 +470,7 @@ export function othersBookedRequestsFor(
 }
 
 export function getBookedRangesForSlot(
-  slot: SelectMentorAvailability,
+  slot: LocalAvailabilitySlot,
   date: Date,
   bookedRequests: SelectSessionRequest[]
 ): TimeRange[] {
@@ -318,7 +497,7 @@ export function getBookedRangesForSlot(
  * keep booked dates alive when the mentor deletes the whole series, since a
  * group slot's other accepted mentees also depend on it staying bookable. */
 export function getAcceptedOccurrenceDatesForSlot(
-  slot: SelectMentorAvailability,
+  slot: LocalAvailabilitySlot,
   acceptedRequests: SelectSessionRequest[]
 ): string[] {
   const isBooked = (dateStr: string) => {
@@ -354,7 +533,7 @@ export function getAcceptedOccurrenceDatesForSlot(
 /** How many requests (of any mentee) overlap this slot's window on this date —
  * used on the mentor's own calendar so they can see activity at a glance. */
 export function countOverlappingRequests(
-  slot: SelectMentorAvailability,
+  slot: LocalAvailabilitySlot,
   date: Date,
   requests: SelectSessionRequest[]
 ) {
@@ -373,7 +552,7 @@ export function countOverlappingRequests(
  * slot's window on this date — used to gate deletion, since only a plain
  * pending request can be routed through the suggest-new-slot action. */
 export function pendingOnlyRequestsFor<T extends SelectSessionRequest>(
-  slot: SelectMentorAvailability,
+  slot: LocalAvailabilitySlot,
   date: Date,
   requests: T[]
 ): T[] {
@@ -395,7 +574,7 @@ export function pendingOnlyRequestsFor<T extends SelectSessionRequest>(
  * overlap rather than availability_slot_id, same reasoning as elsewhere: an
  * edit replaces every slot row with a fresh id. */
 export function pendingRequestsOverlappingSlot<T extends SelectSessionRequest>(
-  slot: SelectMentorAvailability,
+  slot: LocalAvailabilitySlot,
   requests: T[]
 ): T[] {
   const slotStart = toMins(slot.start_time)
@@ -423,7 +602,7 @@ export function pendingRequestsOverlappingSlot<T extends SelectSessionRequest>(
 /** A slot only counts as "fully booked" once every hour in it is taken — a
  * single accepted hour inside a longer window shouldn't block the rest of it. */
 export function isSlotFullyBooked(
-  slot: SelectMentorAvailability,
+  slot: LocalAvailabilitySlot,
   date: Date,
   bookedRequests: SelectSessionRequest[]
 ) {
@@ -438,7 +617,7 @@ export function isSlotFullyBooked(
  * people can still request the same open hour until the mentor decides),
  * and — for today only — any hour that has already passed. */
 export function getUnavailableRangesForRequest(
-  slot: SelectMentorAvailability,
+  slot: LocalAvailabilitySlot,
   date: Date,
   myRequests: SelectSessionRequest[],
   bookedRequests: SelectSessionRequest[]

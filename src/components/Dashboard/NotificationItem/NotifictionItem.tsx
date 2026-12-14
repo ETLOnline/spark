@@ -1,10 +1,11 @@
 import { Avatar, AvatarFallback, AvatarImage } from "@radix-ui/react-avatar"
-import { useSetAtom } from "jotai"
+import { useAtomValue, useSetAtom } from "jotai"
 import Link from "next/link"
 import { SelectNotification } from "@/src/db/schema"
 import { useServerAction } from "@/src/hooks/useServerAction"
 import { MarkNotificationAsReadAction } from "@/src/server-actions/Notification/Notification"
 import { notificationStore } from "@/src/store/notification/notificationStore"
+import { userStore } from "@/src/store/user/userStore"
 import moment from "moment-timezone"
 import { useEffect, useRef, useState } from "react"
 import ExpandableText from "../posts/ExpandableText"
@@ -16,11 +17,17 @@ type NotificationItemProps = {
   onClose?: () => void
 }
 
-const formatTime = (timestamp: string | Date | null | undefined) => {
+// .local() always reads the BROWSER's actual system zone — bypassing the
+// viewer's own chosen profile.timezone entirely. `timezone` must be passed
+// in explicitly instead.
+const formatTime = (
+  timestamp: string | Date | null | undefined,
+  timezone: string
+) => {
   if (!timestamp) {
     return ""
   }
-  return moment.utc(timestamp).local().format("MMM D, hh:mm A")
+  return moment.utc(timestamp).tz(timezone).format("MMM D, hh:mm A")
 }
 
 const NotificationItem: React.FC<NotificationItemProps> = ({
@@ -31,6 +38,8 @@ const NotificationItem: React.FC<NotificationItemProps> = ({
 }) => {
   const [, , , markAsRead] = useServerAction(MarkNotificationAsReadAction)
   const setNotifications = useSetAtom(notificationStore.notifications)
+  const viewerTimezone =
+    useAtomValue(userStore.AuthUser)?.profile?.timezone || "Asia/Karachi"
 
   const markNotificationAsRead = () => {
     markAsRead(activity.id)
@@ -71,7 +80,7 @@ const NotificationItem: React.FC<NotificationItemProps> = ({
           className="min-w-0"
         >
           <p className="text-xs text-muted-foreground">
-            {formatTime(activity.created_at)}
+            {formatTime(activity.created_at, viewerTimezone)}
           </p>
           <p className="text-sm font-medium truncate">{activity.title}</p>
           {activity.body && (

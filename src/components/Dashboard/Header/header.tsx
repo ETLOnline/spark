@@ -9,6 +9,7 @@ import Notifications from "../Notifications/Notifications"
 import { useBreadcrumbs } from "@/src/hooks/useBreadcrumbs"
 import EntityHierarcy from "../../common/EntitiyHierarcy/EntityHierarcy"
 import HeaderBreadcrumbs from "./HeaderBreadcrumbs"
+import TimezoneSelector from "./TimezoneSelector"
 import { useEffect, useRef, useState } from "react"
 
 const Header = () => {
@@ -59,6 +60,9 @@ const Header = () => {
             <CommandCenter />
           </SignedIn>
           <div className="flex items-center gap-2">
+            <SignedIn>
+              <TimezoneSelector />
+            </SignedIn>
             <Notifications />
             <ModeToggle />
           </div>

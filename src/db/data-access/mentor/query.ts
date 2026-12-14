@@ -22,6 +22,7 @@ import { db } from "../.."
 import { recurrencesOverlap, toMins } from "@/src/utils/time"
 import {
   mentorAvailabilityTable,
+  mentorAvailabilitySlotsTable,
   mentorshipFeedbackTable,
   profileTable,
   sessionRequestsTable,
@@ -43,22 +44,6 @@ import {
   SessionListStatusFilter
 } from "@/src/types/Mentorship/Mentorship"
 
-export interface MentorAvailabilitySlotInput {
-  date: string
-  start_time: string
-  end_time: string
-  session_type: string
-  repeat_type: string
-  repeat_end_date?: string | null
-}
-
-export async function GetMentorAvailability(mentorId: string) {
-  return await db
-    .select()
-    .from(mentorAvailabilityTable)
-    .where(eq(mentorAvailabilityTable.mentor_id, mentorId))
-}
-
 export async function RecalculateMentorActiveStatus(mentorId: string) {
   await db
     .update(profileTable)
@@ -66,36 +51,68 @@ export async function RecalculateMentorActiveStatus(mentorId: string) {
       is_mentor_active: sql`
         (${profileTable.professional_title} is not null and trim(${profileTable.professional_title}) <> '')
         and (${profileTable.company} is not null and trim(${profileTable.company}) <> '')
-        and exists (
-          select 1 from ${mentorAvailabilityTable}
-          where ${mentorAvailabilityTable.mentor_id} = ${profileTable.user_id}
+        and (
+          exists (
+            select 1 from ${mentorAvailabilityTable}
+            where ${mentorAvailabilityTable.mentor_id} = ${profileTable.user_id}
+          )
+          or exists (
+            select 1 from ${mentorAvailabilitySlotsTable}
+            where ${mentorAvailabilitySlotsTable.mentor_id} = ${profileTable.user_id}
+          )
         )
       `
     })
     .where(eq(profileTable.user_id, mentorId))
 }
 
+/**
+ * mentor_availability_slots — the UTC-correct replacement for
+ * mentor_availability (see schema.ts). start_time/end_time here are already
+ * expected to be fully-converted UTC datetime strings — conversion from the
+ * mentor's local input happens in the server action, not here.
+ */
+export interface MentorAvailabilitySlotPayload {
+  start_time: string
+  end_time: string
+  session_type: string
+  repeat_type: string
+  repeat_start_date: string
+  repeat_end_date?: string | null
+  /** The mentor's profile.timezone at the moment this slot is written —
+   * snapshotted so repeat_start_date/repeat_end_date (naive local dates)
+   * stay interpretable even if the mentor later changes their zone. */
+  timezone: string
+}
+
+export async function GetMentorAvailabilitySlots(mentorId: string) {
+  return await db
+    .select()
+    .from(mentorAvailabilitySlotsTable)
+    .where(eq(mentorAvailabilitySlotsTable.mentor_id, mentorId))
+}
+
 /** Replace all slots for a mentor atomically (delete + reinsert in one transaction). */
-export async function ReplaceMentorAvailability(
+export async function ReplaceMentorAvailabilitySlots(
   mentorId: string,
-  slots: MentorAvailabilitySlotInput[]
+  slots: MentorAvailabilitySlotPayload[]
 ) {
   await db.transaction(async (tx) => {
     await tx
-      .delete(mentorAvailabilityTable)
-      .where(eq(mentorAvailabilityTable.mentor_id, mentorId))
+      .delete(mentorAvailabilitySlotsTable)
+      .where(eq(mentorAvailabilitySlotsTable.mentor_id, mentorId))
 
     if (slots.length > 0) {
-      await tx.insert(mentorAvailabilityTable).values(
+      await tx.insert(mentorAvailabilitySlotsTable).values(
         slots.map((slot) => ({
           mentor_id: mentorId,
-          date: slot.date,
           start_time: slot.start_time,
           end_time: slot.end_time,
           session_type: slot.session_type,
           repeat_type: slot.repeat_type,
+          repeat_start_date: slot.repeat_start_date,
           repeat_end_date: slot.repeat_end_date ?? null,
-          is_active: true
+          timezone: slot.timezone
         }))
       )
     }
@@ -170,41 +187,55 @@ const buildTagCondition = (tagType: "skill" | "interest", tags?: string[]) => {
   )
 }
 
+/**
+ * The old table's `date || 'T' || time` happened to match this filter's raw
+ * "YYYY-MM-DDTHH:mm" input shape exactly, so it could compare directly as a
+ * string. mentor_availability_slots.start_time/end_time are full UTC
+ * datetime strings instead ("YYYY-MM-DD HH:mm:ss.SSSSSS+00") — reformatted
+ * to the same shape here so the comparison stays a valid string compare.
+ * No actual timezone conversion happens here, same as before the switch.
+ */
+const toComparableUtcShape = (datetimeLocal: string) =>
+  `${datetimeLocal.replace("T", " ")}:00.000000+00`
+
 const buildAvailabilityCondition = (
   availabilityFrom?: string,
   availabilityTo?: string
 ) => {
   if (!availabilityFrom && !availabilityTo) return undefined
 
-  const slotStart = sql<string>`${mentorAvailabilityTable.date} || 'T' || ${mentorAvailabilityTable.start_time}`
-  const slotEnd = sql<string>`${mentorAvailabilityTable.date} || 'T' || ${mentorAvailabilityTable.end_time}`
+  const slotStart = mentorAvailabilitySlotsTable.start_time
+  const slotEnd = mentorAvailabilitySlotsTable.end_time
+  const from = availabilityFrom
+    ? toComparableUtcShape(availabilityFrom)
+    : undefined
+  const to = availabilityTo ? toComparableUtcShape(availabilityTo) : undefined
 
   const noneClause = and(
-    eq(mentorAvailabilityTable.repeat_type, "none"),
-    availabilityFrom ? gte(slotEnd, availabilityFrom) : undefined,
-    availabilityTo ? lte(slotStart, availabilityTo) : undefined
+    eq(mentorAvailabilitySlotsTable.repeat_type, "none"),
+    from ? gte(slotEnd, from) : undefined,
+    to ? lte(slotStart, to) : undefined
   )
 
   const recurClause = and(
-    inArray(mentorAvailabilityTable.repeat_type, ["daily", "weekly"]),
-    availabilityFrom ? gte(slotEnd, availabilityFrom) : undefined,
-    availabilityTo ? lte(slotStart, availabilityTo) : undefined,
+    inArray(mentorAvailabilitySlotsTable.repeat_type, ["daily", "weekly"]),
+    from ? gte(slotEnd, from) : undefined,
+    to ? lte(slotStart, to) : undefined,
     availabilityFrom
       ? or(
-          isNull(mentorAvailabilityTable.repeat_end_date),
-          gte(mentorAvailabilityTable.repeat_end_date, availabilityFrom)
+          isNull(mentorAvailabilitySlotsTable.repeat_end_date),
+          gte(mentorAvailabilitySlotsTable.repeat_end_date, availabilityFrom)
         )
       : undefined
   )
 
   return buildExistsCondition(
     db
-      .select({ id: mentorAvailabilityTable.id })
-      .from(mentorAvailabilityTable)
+      .select({ id: mentorAvailabilitySlotsTable.id })
+      .from(mentorAvailabilitySlotsTable)
       .where(
         and(
-          eq(mentorAvailabilityTable.mentor_id, userRolesTable.user_id),
-          eq(mentorAvailabilityTable.is_active, true),
+          eq(mentorAvailabilitySlotsTable.mentor_id, userRolesTable.user_id),
           or(noneClause, recurClause)
         )
       )
@@ -335,6 +366,10 @@ export interface CreateSessionRequestInput {
   sessionDate: string
   startTime: string
   endTime: string
+  /** True UTC instant of this request's anchor occurrence — see
+   * sessionRequestsTable.start_at/end_at in schema.ts. */
+  startAt: string
+  endAt: string
   sessionType: string
   topic: string
   description?: string | null
@@ -409,6 +444,8 @@ export async function CreateSessionRequest(input: CreateSessionRequestInput) {
       session_date: input.sessionDate,
       start_time: input.startTime,
       end_time: input.endTime,
+      start_at: input.startAt,
+      end_at: input.endAt,
       session_type: input.sessionType,
       topic: input.topic,
       description: input.description ?? null,
@@ -565,6 +602,103 @@ export async function GetAcceptedSessionRequestsForMentor(mentorId: string) {
       }
     }
   })
+}
+
+/** Distinct mentee ids with an upcoming accepted booking against this mentor
+ * — a one-time booking on/after `fromDate`, or any recurring series not yet
+ * ended. Used to notify mentees when their mentor changes timezone; a coarse
+ * "could this mentor still have a future session with this mentee" check is
+ * enough for a notification, so this doesn't need per-occurrence precision. */
+export async function GetMenteeIdsWithUpcomingAcceptedBookings(
+  mentorId: string,
+  fromDate: string
+): Promise<string[]> {
+  const rows = await db
+    .select({ mentee_id: sessionRequestsTable.mentee_id })
+    .from(sessionRequestsTable)
+    .where(
+      and(
+        eq(sessionRequestsTable.mentor_id, mentorId),
+        eq(sessionRequestsTable.status, "accepted"),
+        or(
+          gte(sessionRequestsTable.session_date, fromDate),
+          ne(sessionRequestsTable.repeat_type, "none")
+        ),
+        or(
+          isNull(sessionRequestsTable.repeat_end_date),
+          gte(sessionRequestsTable.repeat_end_date, fromDate)
+        )
+      )
+    )
+
+  return [...new Set(rows.map((r) => r.mentee_id))]
+}
+
+export interface MenteeUpcomingBooking {
+  menteeId: string
+  menteeTimezone: string
+  sessionDate: string
+  startTime: string
+  startAt: string | null
+}
+
+/** Each affected mentee's own EARLIEST upcoming accepted booking against this
+ * mentor, alongside the mentee's own profile.timezone — used to personalize
+ * the "your mentor changed their timezone" notification with that mentee's
+ * actual session date/time in THEIR OWN zone, instead of one generic message
+ * for every affected mentee. Same qualifying WHERE as
+ * GetMenteeIdsWithUpcomingAcceptedBookings, just resolved to one
+ * representative row per mentee rather than only the distinct id. */
+export async function GetUpcomingAcceptedBookingsByMentee(
+  mentorId: string,
+  fromDate: string
+): Promise<MenteeUpcomingBooking[]> {
+  const rows = await db
+    .select({
+      mentee_id: sessionRequestsTable.mentee_id,
+      session_date: sessionRequestsTable.session_date,
+      start_time: sessionRequestsTable.start_time,
+      start_at: sessionRequestsTable.start_at,
+      mentee_timezone: profileTable.timezone
+    })
+    .from(sessionRequestsTable)
+    .innerJoin(
+      profileTable,
+      eq(profileTable.user_id, sessionRequestsTable.mentee_id)
+    )
+    .where(
+      and(
+        eq(sessionRequestsTable.mentor_id, mentorId),
+        eq(sessionRequestsTable.status, "accepted"),
+        or(
+          gte(sessionRequestsTable.session_date, fromDate),
+          ne(sessionRequestsTable.repeat_type, "none")
+        ),
+        or(
+          isNull(sessionRequestsTable.repeat_end_date),
+          gte(sessionRequestsTable.repeat_end_date, fromDate)
+        )
+      )
+    )
+
+  const byMentee = new Map<string, (typeof rows)[number]>()
+  for (const row of rows) {
+    const existing = byMentee.get(row.mentee_id)
+    const isEarlier =
+      !existing ||
+      row.session_date < existing.session_date ||
+      (row.session_date === existing.session_date &&
+        row.start_time < existing.start_time)
+    if (isEarlier) byMentee.set(row.mentee_id, row)
+  }
+
+  return [...byMentee.values()].map((row) => ({
+    menteeId: row.mentee_id,
+    menteeTimezone: row.mentee_timezone || "Asia/Karachi",
+    sessionDate: row.session_date,
+    startTime: row.start_time,
+    startAt: row.start_at
+  }))
 }
 
 /** A mentor's accepted bookings that fall on one specific date — powers the
@@ -1145,7 +1279,9 @@ export async function ResubmitSessionRequest(
   slotId: number,
   sessionDate: string,
   startTime: string,
-  endTime: string
+  endTime: string,
+  startAt: string,
+  endAt: string
 ): Promise<Record<string, unknown> | null> {
   const [result] = await db
     .update(sessionRequestsTable)
@@ -1155,6 +1291,8 @@ export async function ResubmitSessionRequest(
       session_date: sessionDate,
       start_time: startTime,
       end_time: endTime,
+      start_at: startAt,
+      end_at: endAt,
       suggested_slot_ids: null,
       suggestion_message: null
     })
@@ -1438,8 +1576,14 @@ export async function GetSessionById(sessionId: number) {
 }
 
 /**
- * Every active availability slot definition, across all mentors. Expiry
- * (one-time slots whose date/time has passed, recurring series whose
+ * Every active availability slot definition, across all mentors, read from
+ * mentor_availability_slots (see schema.ts) — start_time/end_time are raw
+ * UTC; `date` is repeat_start_date, already a plain local calendar date (no
+ * conversion needed). `timezone` is the zone snapshotted on THIS row when it
+ * was written (not the mentor's current profile.timezone, which may have
+ * changed since) — the correct zone to interpret this row's own dates
+ * against, so callers can convert start_time/end_time to local time-of-day.
+ * Expiry (one-time slots whose date/time has passed, recurring series whose
  * repeat_end_date has passed) and mentor-wise grouping/sorting are business
  * rules computed in GetAvailabilitySlotsListAction, not here — this stays
  * data access only.
@@ -1449,27 +1593,27 @@ export async function GetAvailabilitySlotsList(): Promise<
 > {
   const rows = await db
     .select({
-      id: mentorAvailabilityTable.id,
-      mentor_id: mentorAvailabilityTable.mentor_id,
+      id: mentorAvailabilitySlotsTable.id,
+      mentor_id: mentorAvailabilitySlotsTable.mentor_id,
       mentor_first_name: usersTable.first_name,
       mentor_last_name: usersTable.last_name,
       mentor_email: usersTable.email,
-      date: mentorAvailabilityTable.date,
-      start_time: mentorAvailabilityTable.start_time,
-      end_time: mentorAvailabilityTable.end_time,
-      session_type: mentorAvailabilityTable.session_type,
-      repeat_type: mentorAvailabilityTable.repeat_type,
-      repeat_end_date: mentorAvailabilityTable.repeat_end_date
+      date: mentorAvailabilitySlotsTable.repeat_start_date,
+      start_time: mentorAvailabilitySlotsTable.start_time,
+      end_time: mentorAvailabilitySlotsTable.end_time,
+      session_type: mentorAvailabilitySlotsTable.session_type,
+      repeat_type: mentorAvailabilitySlotsTable.repeat_type,
+      repeat_end_date: mentorAvailabilitySlotsTable.repeat_end_date,
+      timezone: mentorAvailabilitySlotsTable.timezone
     })
-    .from(mentorAvailabilityTable)
+    .from(mentorAvailabilitySlotsTable)
     .innerJoin(
       usersTable,
-      eq(usersTable.unique_id, mentorAvailabilityTable.mentor_id)
+      eq(usersTable.unique_id, mentorAvailabilitySlotsTable.mentor_id)
     )
-    .where(eq(mentorAvailabilityTable.is_active, true))
     .orderBy(
-      asc(mentorAvailabilityTable.date),
-      asc(mentorAvailabilityTable.start_time)
+      asc(mentorAvailabilitySlotsTable.repeat_start_date),
+      asc(mentorAvailabilitySlotsTable.start_time)
     )
 
   return rows as unknown as RawAvailabilitySlotRow[]
