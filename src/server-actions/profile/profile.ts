@@ -18,7 +18,8 @@ import { AuthUserAction } from "../User/AuthUserAction"
 import { SendSystemNotification } from "@/src/services/system-notification/SystemNotification.utils"
 import { sendPushNotification } from "@/src/services/notifications/PushNotification.utils"
 import { createAbsoluteUrl } from "@/src/utils/clientHelper"
-import { splitUtcToLocal } from "@/src/components/Dashboard/profile/mentor-calendar/mentorCalendarUtils"
+import { DEFAULT_TIMEZONE } from "@/src/utils/constants"
+import { splitUtcToLocal } from "@/src/utils/timezone"
 
 export const createUserProfileAction = CreateServerAction(
   true,
@@ -73,6 +74,11 @@ export const GetUpcomingAcceptedBookingsCountAction = CreateServerAction(
   true,
   async (userId: string) => {
     try {
+      const authUser = await AuthUserAction()
+      if (!authUser || authUser.unique_id !== userId) {
+        return { error: "Unauthorised" }
+      }
+
       const menteeIds = await GetMenteeIdsWithUpcomingAcceptedBookings(
         userId,
         moment().format("YYYY-MM-DD")
@@ -81,22 +87,6 @@ export const GetUpcomingAcceptedBookingsCountAction = CreateServerAction(
     } catch (error) {
       console.error("GetUpcomingAcceptedBookingsCountAction error:", error)
       return { error: "Failed to check upcoming bookings" }
-    }
-  }
-)
-
-/** Every signed-in user's timezone — governs how they appear in the header
- * selector and, for mentors, how their availability is interpreted. Defaults
- * to Asia/Karachi (schema default) until the user picks their own. */
-export const GetUserTimezoneAction = CreateServerAction(
-  true,
-  async (userId: string) => {
-    try {
-      const profile = await SearchUserProfile(userId)
-      return { success: true, data: profile?.timezone || "Asia/Karachi" }
-    } catch (error) {
-      console.error("GetUserTimezoneAction error:", error)
-      return { error: "Failed to fetch timezone" }
     }
   }
 )
@@ -114,7 +104,7 @@ export const SetUserTimezoneAction = CreateServerAction(
       }
 
       const previousProfile = await SearchUserProfile(payload.userId)
-      const previousTimezone = previousProfile?.timezone || "Asia/Karachi"
+      const previousTimezone = previousProfile?.timezone || DEFAULT_TIMEZONE
 
       await updateUserProfile(payload.userId, { timezone: payload.timezone })
 
@@ -130,7 +120,7 @@ export const SetUserTimezoneAction = CreateServerAction(
         if (bookings.length > 0) {
           const mentorName =
             `${authUser.first_name} ${authUser.last_name}`.trim()
-          await Promise.all(
+          const results = await Promise.allSettled(
             bookings.map(async (booking) => {
               const { date, time } = booking.startAt
                 ? splitUtcToLocal(booking.startAt, booking.menteeTimezone)
@@ -155,6 +145,16 @@ export const SetUserTimezoneAction = CreateServerAction(
               })
             })
           )
+          // The timezone was already saved above — a notification failure
+          // here must not turn into a false "Failed to update timezone" error.
+          results.forEach((result) => {
+            if (result.status === "rejected") {
+              console.error(
+                "SetUserTimezoneAction notification error:",
+                result.reason
+              )
+            }
+          })
         }
       }
 

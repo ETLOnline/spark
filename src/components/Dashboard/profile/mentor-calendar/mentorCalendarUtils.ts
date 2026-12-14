@@ -3,8 +3,14 @@ import {
   SelectMentorAvailabilitySlot,
   SelectSessionRequest
 } from "@/src/db/schema"
-import { DAYS } from "@/src/utils/constants"
-import { MIN_DURATION_MINS, recurrencesOverlap, toMins } from "@/src/utils/time"
+import { DAYS, DEFAULT_TIMEZONE } from "@/src/utils/constants"
+import {
+  MIN_DURATION_MINS,
+  recurrencesOverlap,
+  toEndMins,
+  toMins
+} from "@/src/utils/time"
+import { splitUtcToLocal, toUtcStorage } from "@/src/utils/timezone"
 import { cn } from "@/src/lib/utils"
 
 /** A mentor_availability_slots row as the calendar UI actually works with it
@@ -25,82 +31,6 @@ export type LocalAvailabilitySlot = Omit<
   end_time: string
   start_time_utc: string
   end_time_utc: string
-}
-
-// ── Shared UTC <-> local conversion (mentor_availability_slots) ─────────────────
-// One pair of functions, used everywhere a time is saved or displayed, so
-// there's exactly one place this conversion could ever be wrong.
-
-/** Local wall-clock date + time, in `timezone` -> UTC datetime string to
- * store, styled like created_at/updated_at (e.g. "2026-12-10 14:00:00.000000+00"). */
-export function toUtcStorage(
-  localDate: string,
-  localTime: string,
-  timezone: string
-): string {
-  return (
-    moment
-      .tz(`${localDate} ${localTime}`, "YYYY-MM-DD HH:mm", timezone)
-      .utc()
-      .format("YYYY-MM-DD HH:mm:ss.SSS") + "000+00"
-  )
-}
-
-/** Stored UTC datetime string -> local date/time pieces in `timezone` —
- * always pass the relevant profile's own timezone explicitly; the browser-
- * guess default is only a last-resort fallback. */
-export function splitUtcToLocal(
-  utcValue: string,
-  timezone: string = moment.tz.guess()
-): { date: string; time: string } {
-  const local = moment
-    .utc(utcValue, "YYYY-MM-DD HH:mm:ss.SSSSSS+00")
-    .tz(timezone)
-  return { date: local.format("YYYY-MM-DD"), time: local.format("HH:mm") }
-}
-
-/** The single, shared conversion used everywhere a session_request's time
- * needs to agree with the current viewer's own zone — whether that's
- * displaying it (Engagements, Session Requests) or comparing it against an
- * availability slot occurrence (already resolved to viewerTimezone via
- * getSlotsForDate/resolveSlotForDate). start_at/end_at (true UTC) are only
- * populated for requests created after that column existed; falls back to
- * the legacy, zone-frozen session_date/start_time/end_time for any row still
- * missing them. Re-deriving from the SAME start_at/end_at here is what keeps
- * display and comparison from ever silently disagreeing with each other. */
-export function toViewerZoneRequest<T extends SelectSessionRequest>(
-  r: T,
-  viewerTimezone: string
-): T {
-  if (!r.start_at) return r
-  const start = splitUtcToLocal(r.start_at, viewerTimezone)
-  const end = r.end_at ? splitUtcToLocal(r.end_at, viewerTimezone) : start
-  return {
-    ...r,
-    session_date: start.date,
-    start_time: start.time,
-    end_time: end.time
-  }
-}
-
-/**
- * Detects whether the mentor's upcoming availability was last saved under a
- * different zone than their current profile.timezone. On the next save,
- * every slot dated `todayStr` or later gets its `timezone` label refreshed
- * to `currentTimezone` — the underlying UTC start_time/end_time never
- * changes, only which zone this row is understood to be set in. Past-dated
- * slots are never touched. Returns the previous zone if drift is detected,
- * so the caller can confirm with the mentor before saving; null otherwise.
- */
-export function detectTimezoneDrift(
-  slots: Pick<LocalAvailabilitySlot, "date" | "timezone">[],
-  currentTimezone: string,
-  todayStr: string
-): { previousTimezone: string } | null {
-  const drifted = slots.find(
-    (s) => s.date >= todayStr && s.timezone && s.timezone !== currentTimezone
-  )
-  return drifted ? { previousTimezone: drifted.timezone } : null
 }
 
 /** True if a session request's own recurrence (one-time/daily/weekly) includes `dateStr`. */
@@ -126,8 +56,10 @@ export function formatTime(time: string) {
 }
 
 export function minsToTime(mins: number) {
-  const h = Math.floor(mins / 60)
-  const m = mins % 60
+  const DAY_MINS = 24 * 60
+  const wrapped = ((mins % DAY_MINS) + DAY_MINS) % DAY_MINS
+  const h = Math.floor(wrapped / 60)
+  const m = wrapped % 60
   return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`
 }
 
@@ -144,7 +76,7 @@ export function getStartTimeOptions(
 ) {
   const options: string[] = []
   const startMin = toMins(slot.start_time)
-  const endMin = toMins(slot.end_time)
+  const endMin = toEndMins(slot.end_time, slot.start_time)
   for (
     let t = startMin;
     t <= endMin - MIN_DURATION_MINS;
@@ -165,7 +97,7 @@ export function getDurationOptions(
   bookedRanges: TimeRange[] = []
 ) {
   const start = toMins(startTime)
-  let cappedEnd = toMins(slot.end_time)
+  let cappedEnd = toEndMins(slot.end_time, slot.start_time)
   for (const b of bookedRanges) {
     if (b.start >= start && b.start < cappedEnd) cappedEnd = b.start
   }
@@ -217,7 +149,7 @@ function resolveOccurrence(
   viewerTimezone: string
 ): LocalAvailabilitySlot | null {
   if (!matchesRecurrencePattern(slot, candidateSlotZoneDate)) return null
-  const slotTimezone = slot.timezone || "Asia/Karachi"
+  const slotTimezone = slot.timezone || DEFAULT_TIMEZONE
   const startUtc = toUtcStorage(
     candidateSlotZoneDate,
     slot.start_time,
@@ -366,13 +298,13 @@ export function myPendingRequestFor(
 ) {
   const dateStr = moment(date).format("YYYY-MM-DD")
   const slotStart = toMins(slot.start_time)
-  const slotEnd = toMins(slot.end_time)
+  const slotEnd = toEndMins(slot.end_time, slot.start_time)
   return myRequests.find(
     (r) =>
       requestAppliesToDate(r, dateStr) &&
       (r.status === "pending" || r.status === "resubmitted") &&
       toMins(r.start_time) < slotEnd &&
-      slotStart < toMins(r.end_time)
+      slotStart < toEndMins(r.end_time, r.start_time)
   )
 }
 
@@ -384,13 +316,13 @@ export function myRescheduledRequestFor(
 ) {
   const dateStr = moment(date).format("YYYY-MM-DD")
   const slotStart = toMins(slot.start_time)
-  const slotEnd = toMins(slot.end_time)
+  const slotEnd = toEndMins(slot.end_time, slot.start_time)
   return myRequests.find(
     (r) =>
       r.session_date === dateStr &&
       r.status === "slot_suggested" &&
       toMins(r.start_time) < slotEnd &&
-      slotStart < toMins(r.end_time)
+      slotStart < toEndMins(r.end_time, r.start_time)
   )
 }
 
@@ -412,13 +344,13 @@ export function myRejectedRequestFor(
 ) {
   const dateStr = moment(date).format("YYYY-MM-DD")
   const slotStart = toMins(slot.start_time)
-  const slotEnd = toMins(slot.end_time)
+  const slotEnd = toEndMins(slot.end_time, slot.start_time)
   return myRequests.find(
     (r) =>
       requestAppliesToDate(r, dateStr) &&
       r.status === "rejected" &&
       toMins(r.start_time) < slotEnd &&
-      slotStart < toMins(r.end_time)
+      slotStart < toEndMins(r.end_time, r.start_time)
   )
 }
 
@@ -431,13 +363,13 @@ export function myAcceptedRequestsFor(
 ) {
   const dateStr = moment(date).format("YYYY-MM-DD")
   const slotStart = toMins(slot.start_time)
-  const slotEnd = toMins(slot.end_time)
+  const slotEnd = toEndMins(slot.end_time, slot.start_time)
   return myRequests.filter(
     (r) =>
       requestAppliesToDate(r, dateStr) &&
       r.status === "accepted" &&
       toMins(r.start_time) < slotEnd &&
-      slotStart < toMins(r.end_time)
+      slotStart < toEndMins(r.end_time, r.start_time)
   )
 }
 
@@ -456,7 +388,7 @@ export function othersBookedRequestsFor(
 
   const dateStr = moment(date).format("YYYY-MM-DD")
   const slotStart = toMins(slot.start_time)
-  const slotEnd = toMins(slot.end_time)
+  const slotEnd = toEndMins(slot.end_time, slot.start_time)
   const myAcceptedIds = new Set(
     myRequests.filter((r) => r.status === "accepted").map((r) => r.id)
   )
@@ -465,7 +397,7 @@ export function othersBookedRequestsFor(
       requestAppliesToDate(r, dateStr) &&
       !myAcceptedIds.has(r.id) &&
       toMins(r.start_time) < slotEnd &&
-      slotStart < toMins(r.end_time)
+      slotStart < toEndMins(r.end_time, r.start_time)
   )
 }
 
@@ -481,15 +413,18 @@ export function getBookedRangesForSlot(
 
   const dateStr = moment(date).format("YYYY-MM-DD")
   const slotStart = toMins(slot.start_time)
-  const slotEnd = toMins(slot.end_time)
+  const slotEnd = toEndMins(slot.end_time, slot.start_time)
   return bookedRequests
     .filter(
       (r) =>
         requestAppliesToDate(r, dateStr) &&
         toMins(r.start_time) < slotEnd &&
-        slotStart < toMins(r.end_time)
+        slotStart < toEndMins(r.end_time, r.start_time)
     )
-    .map((r) => ({ start: toMins(r.start_time), end: toMins(r.end_time) }))
+    .map((r) => ({
+      start: toMins(r.start_time),
+      end: toEndMins(r.end_time, r.start_time)
+    }))
 }
 
 /** Every occurrence date (within the slot's own recurrence range) that has at
@@ -502,12 +437,12 @@ export function getAcceptedOccurrenceDatesForSlot(
 ): string[] {
   const isBooked = (dateStr: string) => {
     const slotStart = toMins(slot.start_time)
-    const slotEnd = toMins(slot.end_time)
+    const slotEnd = toEndMins(slot.end_time, slot.start_time)
     return acceptedRequests.some(
       (r) =>
         requestAppliesToDate(r, dateStr) &&
         toMins(r.start_time) < slotEnd &&
-        slotStart < toMins(r.end_time)
+        slotStart < toEndMins(r.end_time, r.start_time)
     )
   }
 
@@ -539,12 +474,12 @@ export function countOverlappingRequests(
 ) {
   const dateStr = moment(date).format("YYYY-MM-DD")
   const slotStart = toMins(slot.start_time)
-  const slotEnd = toMins(slot.end_time)
+  const slotEnd = toEndMins(slot.end_time, slot.start_time)
   return requests.filter(
     (r) =>
       requestAppliesToDate(r, dateStr) &&
       toMins(r.start_time) < slotEnd &&
-      slotStart < toMins(r.end_time)
+      slotStart < toEndMins(r.end_time, r.start_time)
   ).length
 }
 
@@ -558,13 +493,13 @@ export function pendingOnlyRequestsFor<T extends SelectSessionRequest>(
 ): T[] {
   const dateStr = moment(date).format("YYYY-MM-DD")
   const slotStart = toMins(slot.start_time)
-  const slotEnd = toMins(slot.end_time)
+  const slotEnd = toEndMins(slot.end_time, slot.start_time)
   return requests.filter(
     (r) =>
       r.status === "pending" &&
       requestAppliesToDate(r, dateStr) &&
       toMins(r.start_time) < slotEnd &&
-      slotStart < toMins(r.end_time)
+      slotStart < toEndMins(r.end_time, r.start_time)
   )
 }
 
@@ -578,12 +513,12 @@ export function pendingRequestsOverlappingSlot<T extends SelectSessionRequest>(
   requests: T[]
 ): T[] {
   const slotStart = toMins(slot.start_time)
-  const slotEnd = toMins(slot.end_time)
+  const slotEnd = toEndMins(slot.end_time, slot.start_time)
   return requests.filter(
     (r) =>
       r.status === "pending" &&
       toMins(r.start_time) < slotEnd &&
-      slotStart < toMins(r.end_time) &&
+      slotStart < toEndMins(r.end_time, r.start_time) &&
       recurrencesOverlap(
         {
           date: r.session_date,
@@ -624,9 +559,9 @@ export function getUnavailableRangesForRequest(
 ): TimeRange[] {
   const dateStr = moment(date).format("YYYY-MM-DD")
   const slotStart = toMins(slot.start_time)
-  const slotEnd = toMins(slot.end_time)
+  const slotEnd = toEndMins(slot.end_time, slot.start_time)
   const overlapsSlot = (startTime: string, endTime: string) =>
-    toMins(startTime) < slotEnd && slotStart < toMins(endTime)
+    toMins(startTime) < slotEnd && slotStart < toEndMins(endTime, startTime)
 
   const myPendingRanges = myRequests
     .filter(
@@ -635,7 +570,10 @@ export function getUnavailableRangesForRequest(
         requestAppliesToDate(r, dateStr) &&
         overlapsSlot(r.start_time, r.end_time)
     )
-    .map((r) => ({ start: toMins(r.start_time), end: toMins(r.end_time) }))
+    .map((r) => ({
+      start: toMins(r.start_time),
+      end: toEndMins(r.end_time, r.start_time)
+    }))
 
   const elapsedToday = minAllowedStartMinsFor(date)
   const pastRanges: TimeRange[] =

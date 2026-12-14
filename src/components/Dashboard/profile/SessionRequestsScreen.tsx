@@ -16,7 +16,8 @@ import {
 import { toast } from "@/src/hooks/use-toast"
 import { SelectSessionRequest } from "@/src/db/schema"
 import { countOccurrences } from "@/src/utils/time"
-import { toViewerZoneRequest } from "./mentor-calendar/mentorCalendarUtils"
+import { DEFAULT_TIMEZONE } from "@/src/utils/constants"
+import { toViewerZoneRequest } from "@/src/utils/timezone"
 import {
   Tabs,
   TabsContent,
@@ -90,7 +91,7 @@ interface Props {
 
 export function SessionRequestsScreen({ mentorId }: Props) {
   const authUser = useAtomValue(userStore.AuthUser)
-  const viewerTimezone = authUser?.profile?.timezone || "Asia/Karachi"
+  const viewerTimezone = authUser?.profile?.timezone || DEFAULT_TIMEZONE
   const [activeStatus, setActiveStatus] = useState<StatusTab>("pending")
   const [currentPage, setCurrentPage] = useState(1)
   const [requests, setRequests] = useState<SessionRequestWithMentee[]>([])

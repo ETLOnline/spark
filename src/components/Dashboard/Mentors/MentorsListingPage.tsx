@@ -48,6 +48,11 @@ export default function MentorsListingPage() {
         const filters: GetMentorFilters = {
           availabilityFrom: drawerFilters.availability?.from,
           availabilityTo: drawerFilters.availability?.to,
+          // Needed to interpret availabilityFrom/To, which arrive as
+          // zone-less local wall-clock digits from a datetime-local input.
+          availabilityTimezone: drawerFilters.availability
+            ? Intl.DateTimeFormat().resolvedOptions().timeZone
+            : undefined,
           searchedItem: debouncedSearch || undefined,
           skills:
             drawerFilters.skills.length > 0 ? drawerFilters.skills : undefined,

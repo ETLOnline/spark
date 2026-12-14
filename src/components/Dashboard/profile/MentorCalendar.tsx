@@ -51,10 +51,11 @@ import moment from "moment-timezone"
 import {
   DAY_HEADERS,
   DAYS,
+  DEFAULT_TIMEZONE,
   MENTORSHIP_RP_THRESHOLD_ENABLED,
   REPUTATION_POINTS_REWARD_ID
 } from "@/src/utils/constants"
-import { MIN_DURATION_MINS, toMins } from "@/src/utils/time"
+import { MIN_DURATION_MINS, toEndMins, toMins } from "@/src/utils/time"
 import {
   endOfMonth,
   getDurationOptions,
@@ -69,10 +70,9 @@ import {
   pendingOnlyRequestsFor,
   pendingRequestsOverlappingSlot,
   RepeatType,
-  SessionType,
-  splitUtcToLocal,
-  toViewerZoneRequest
+  SessionType
 } from "./mentor-calendar/mentorCalendarUtils"
+import { splitUtcToLocal, toViewerZoneRequest } from "@/src/utils/timezone"
 import Loader from "../../common/Loader/Loader"
 import { LoaderSizes } from "../../common/types/loader-types"
 import { MentorCalendarGrid } from "./mentor-calendar/MentorCalendarGrid"
@@ -110,7 +110,7 @@ export function MentorCalendar({
   // isMyProfile or not, "viewer" is always whoever is actually signed in:
   // when isMyProfile is true, userId IS that signed-in user's own id.
   const globalAuthUser = useAtomValue(userStore.AuthUser)
-  const viewerTimezone = globalAuthUser?.profile?.timezone || "Asia/Karachi"
+  const viewerTimezone = globalAuthUser?.profile?.timezone || DEFAULT_TIMEZONE
   const timezoneResolved = !!globalAuthUser
 
   // Popup state
@@ -237,7 +237,7 @@ export function MentorCalendar({
       // across DST transitions.
       setSlots(
         (res.data ?? []).map((s) => {
-          const tz = s.timezone || "Asia/Karachi"
+          const tz = s.timezone || DEFAULT_TIMEZONE
           const start = splitUtcToLocal(s.start_time, tz)
           const end = splitUtcToLocal(s.end_time, tz)
           return {
@@ -447,11 +447,10 @@ export function MentorCalendar({
       setSlotError("Cannot add availability in the past")
       return
     }
-    if (toMins(newEnd) <= toMins(newStart)) {
-      setSlotError("End time must be after start time")
-      return
-    }
-    if (toMins(newEnd) - toMins(newStart) < MIN_DURATION_MINS) {
+    // toEndMins rolls newEnd onto the next day when it's earlier than
+    // newStart, so a slot crossing midnight (e.g. 11:30 PM-12:00 AM) is
+    // treated as a valid short duration rather than an invalid negative one.
+    if (toEndMins(newEnd, newStart) - toMins(newStart) < MIN_DURATION_MINS) {
       setSlotError(`Minimum ${MIN_DURATION_MINS} minutes`)
       return
     }
@@ -498,8 +497,8 @@ export function MentorCalendar({
           viewerTimezone
         ).some(
           (s) =>
-            toMins(newStart) < toMins(s.end_time) &&
-            toMins(s.start_time) < toMins(newEnd)
+            toMins(newStart) < toEndMins(s.end_time, s.start_time) &&
+            toMins(s.start_time) < toEndMins(newEnd, newStart)
         )
         if (conflictsThisDay) conflictingDows.add(cursor.day())
       }
@@ -643,7 +642,6 @@ export function MentorCalendar({
     if (!selectedDate) return
     const res = await resubmitSessionRequest({
       requestId,
-      mentorId: userId,
       slotId: slot.id,
       sessionDate: moment(selectedDate).format("YYYY-MM-DD"),
       startTime: slot.start_time,

@@ -6,6 +6,7 @@ import { useServerAction } from "@/src/hooks/useServerAction"
 import { MarkNotificationAsReadAction } from "@/src/server-actions/Notification/Notification"
 import { notificationStore } from "@/src/store/notification/notificationStore"
 import { userStore } from "@/src/store/user/userStore"
+import { DEFAULT_TIMEZONE } from "@/src/utils/constants"
 import moment from "moment-timezone"
 import { useEffect, useRef, useState } from "react"
 import ExpandableText from "../posts/ExpandableText"
@@ -39,7 +40,7 @@ const NotificationItem: React.FC<NotificationItemProps> = ({
   const [, , , markAsRead] = useServerAction(MarkNotificationAsReadAction)
   const setNotifications = useSetAtom(notificationStore.notifications)
   const viewerTimezone =
-    useAtomValue(userStore.AuthUser)?.profile?.timezone || "Asia/Karachi"
+    useAtomValue(userStore.AuthUser)?.profile?.timezone || DEFAULT_TIMEZONE
 
   const markNotificationAsRead = () => {
     markAsRead(activity.id)

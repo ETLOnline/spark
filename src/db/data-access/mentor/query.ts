@@ -19,9 +19,9 @@ import {
 } from "drizzle-orm"
 import { alias } from "drizzle-orm/pg-core"
 import { db } from "../.."
-import { recurrencesOverlap, toMins } from "@/src/utils/time"
+import { recurrencesOverlap, toEndMins, toMins } from "@/src/utils/time"
+import { splitUtcToLocal, toUtcStorage } from "@/src/utils/timezone"
 import {
-  mentorAvailabilityTable,
   mentorAvailabilitySlotsTable,
   mentorshipFeedbackTable,
   profileTable,
@@ -33,7 +33,7 @@ import {
   userTagsTable,
   usersTable
 } from "../../schema"
-import { permissions } from "@/src/utils/constants"
+import { DEFAULT_TIMEZONE, permissions } from "@/src/utils/constants"
 import { getRoleIdsWithPermission } from "../permissions/query"
 import {
   MentorListFilters,
@@ -51,15 +51,9 @@ export async function RecalculateMentorActiveStatus(mentorId: string) {
       is_mentor_active: sql`
         (${profileTable.professional_title} is not null and trim(${profileTable.professional_title}) <> '')
         and (${profileTable.company} is not null and trim(${profileTable.company}) <> '')
-        and (
-          exists (
-            select 1 from ${mentorAvailabilityTable}
-            where ${mentorAvailabilityTable.mentor_id} = ${profileTable.user_id}
-          )
-          or exists (
-            select 1 from ${mentorAvailabilitySlotsTable}
-            where ${mentorAvailabilitySlotsTable.mentor_id} = ${profileTable.user_id}
-          )
+        and exists (
+          select 1 from ${mentorAvailabilitySlotsTable}
+          where ${mentorAvailabilitySlotsTable.mentor_id} = ${profileTable.user_id}
         )
       `
     })
@@ -125,6 +119,10 @@ export interface GetMentorFilters {
   isActive?: boolean
   availabilityFrom?: string
   availabilityTo?: string
+  /** IANA zone the searching user's browser is in — needed to interpret
+   * availabilityFrom/availabilityTo, which arrive as zone-less local
+   * wall-clock digits. Defaults to DEFAULT_TIMEZONE if not provided. */
+  availabilityTimezone?: string
   searchedItem?: string
   skills?: string[]
   interests?: string[]
@@ -188,28 +186,35 @@ const buildTagCondition = (tagType: "skill" | "interest", tags?: string[]) => {
 }
 
 /**
- * The old table's `date || 'T' || time` happened to match this filter's raw
- * "YYYY-MM-DDTHH:mm" input shape exactly, so it could compare directly as a
- * string. mentor_availability_slots.start_time/end_time are full UTC
- * datetime strings instead ("YYYY-MM-DD HH:mm:ss.SSSSSS+00") — reformatted
- * to the same shape here so the comparison stays a valid string compare.
- * No actual timezone conversion happens here, same as before the switch.
+ * availabilityFrom/availabilityTo arrive as "YYYY-MM-DDTHH:mm" from a plain
+ * `<input type="datetime-local">` on the Find-a-Mentor page — wall-clock
+ * digits in the SEARCHING user's own browser zone, with no zone embedded.
+ * mentor_availability_slots.start_time/end_time are real UTC datetime
+ * strings ("YYYY-MM-DD HH:mm:ss.SSSSSS+00"), so the local input is converted
+ * here (via the searching user's own timezone) before comparing — comparing
+ * the raw local digits directly against UTC ones would be off by exactly
+ * that user's UTC offset.
  */
-const toComparableUtcShape = (datetimeLocal: string) =>
-  `${datetimeLocal.replace("T", " ")}:00.000000+00`
+const toUtcComparable = (datetimeLocal: string, timezone: string) => {
+  const [date, time] = datetimeLocal.split("T")
+  return toUtcStorage(date, time, timezone)
+}
 
 const buildAvailabilityCondition = (
   availabilityFrom?: string,
-  availabilityTo?: string
+  availabilityTo?: string,
+  availabilityTimezone: string = DEFAULT_TIMEZONE
 ) => {
   if (!availabilityFrom && !availabilityTo) return undefined
 
   const slotStart = mentorAvailabilitySlotsTable.start_time
   const slotEnd = mentorAvailabilitySlotsTable.end_time
   const from = availabilityFrom
-    ? toComparableUtcShape(availabilityFrom)
+    ? toUtcComparable(availabilityFrom, availabilityTimezone)
     : undefined
-  const to = availabilityTo ? toComparableUtcShape(availabilityTo) : undefined
+  const to = availabilityTo
+    ? toUtcComparable(availabilityTo, availabilityTimezone)
+    : undefined
 
   const noneClause = and(
     eq(mentorAvailabilitySlotsTable.repeat_type, "none"),
@@ -300,7 +305,8 @@ export async function GetMentors(filters?: GetMentorFilters) {
         buildTagCondition("interest", filters?.interests),
         buildAvailabilityCondition(
           filters?.availabilityFrom,
-          filters?.availabilityTo
+          filters?.availabilityTo,
+          filters?.availabilityTimezone
         )
       ].filter(Boolean) as SQL[])
     )
@@ -392,6 +398,7 @@ export interface CreateSessionRequestInput {
 export async function HasPendingSessionRequest(
   menteeId: string,
   mentorId: string,
+  mentorTimezone: string,
   sessionDate: string,
   startMins: number,
   endMins: number,
@@ -400,9 +407,8 @@ export async function HasPendingSessionRequest(
 ) {
   const existing = await db
     .select({
-      session_date: sessionRequestsTable.session_date,
-      start_time: sessionRequestsTable.start_time,
-      end_time: sessionRequestsTable.end_time,
+      start_at: sessionRequestsTable.start_at,
+      end_at: sessionRequestsTable.end_at,
       repeat_type: sessionRequestsTable.repeat_type,
       repeat_end_date: sessionRequestsTable.repeat_end_date
     })
@@ -415,13 +421,19 @@ export async function HasPendingSessionRequest(
       )
     )
 
-  return existing.some(
-    (r) =>
-      startMins < toMins(r.end_time) &&
-      toMins(r.start_time) < endMins &&
+  // start_at/end_at are true UTC instants — re-derived here into the
+  // mentor's CURRENT zone (not whatever zone was in effect when each row was
+  // booked), so this stays comparable with startMins/endMins/sessionDate,
+  // which the caller already computed in the mentor's current zone.
+  return existing.some((r) => {
+    const start = splitUtcToLocal(r.start_at, mentorTimezone)
+    const end = splitUtcToLocal(r.end_at, mentorTimezone)
+    return (
+      startMins < toEndMins(end.time, start.time) &&
+      toMins(start.time) < endMins &&
       recurrencesOverlap(
         {
-          date: r.session_date,
+          date: start.date,
           repeat_type: r.repeat_type,
           repeat_end_date: r.repeat_end_date
         },
@@ -431,7 +443,8 @@ export async function HasPendingSessionRequest(
           repeat_end_date: repeatEndDate
         }
       )
-  )
+    )
+  })
 }
 
 export async function CreateSessionRequest(input: CreateSessionRequestInput) {
@@ -694,7 +707,7 @@ export async function GetUpcomingAcceptedBookingsByMentee(
 
   return [...byMentee.values()].map((row) => ({
     menteeId: row.mentee_id,
-    menteeTimezone: row.mentee_timezone || "Asia/Karachi",
+    menteeTimezone: row.mentee_timezone || DEFAULT_TIMEZONE,
     sessionDate: row.session_date,
     startTime: row.start_time,
     startAt: row.start_at
@@ -802,6 +815,7 @@ export async function GetPendingSessionRequestsForMentor(mentorId: string) {
  * recurring request) is checked against every occurrence it covers. */
 export async function HasAcceptedOverlap(
   mentorId: string,
+  mentorTimezone: string,
   sessionDate: string,
   startMins: number,
   endMins: number,
@@ -814,9 +828,8 @@ export async function HasAcceptedOverlap(
 
   const accepted = await db
     .select({
-      session_date: sessionRequestsTable.session_date,
-      start_time: sessionRequestsTable.start_time,
-      end_time: sessionRequestsTable.end_time,
+      start_at: sessionRequestsTable.start_at,
+      end_at: sessionRequestsTable.end_at,
       repeat_type: sessionRequestsTable.repeat_type,
       repeat_end_date: sessionRequestsTable.repeat_end_date
     })
@@ -831,15 +844,21 @@ export async function HasAcceptedOverlap(
       )
     )
 
+  // start_at/end_at are true UTC instants — re-derived here into the
+  // mentor's CURRENT zone (not whatever zone was in effect when each booking
+  // was accepted), so this stays comparable with startMins/endMins/sessionDate,
+  // which the caller already computed in the mentor's current zone.
   return accepted.some((booking) => {
-    const bookedStart = toMins(booking.start_time)
-    const bookedEnd = toMins(booking.end_time)
+    const start = splitUtcToLocal(booking.start_at, mentorTimezone)
+    const end = splitUtcToLocal(booking.end_at, mentorTimezone)
+    const bookedStart = toMins(start.time)
+    const bookedEnd = toEndMins(end.time, start.time)
     return (
       startMins < bookedEnd &&
       bookedStart < endMins &&
       recurrencesOverlap(
         {
-          date: booking.session_date,
+          date: start.date,
           repeat_type: booking.repeat_type,
           repeat_end_date: booking.repeat_end_date
         },
@@ -884,10 +903,12 @@ export async function DeletePendingSessionRequestsForSlot(
     )
 
   const startMins = toMins(startTime)
-  const endMins = toMins(endTime)
+  const endMins = toEndMins(endTime, startTime)
   const idsToDelete = candidates
     .filter(
-      (r) => startMins < toMins(r.end_time) && toMins(r.start_time) < endMins
+      (r) =>
+        startMins < toEndMins(r.end_time, r.start_time) &&
+        toMins(r.start_time) < endMins
     )
     .map((r) => r.id)
 

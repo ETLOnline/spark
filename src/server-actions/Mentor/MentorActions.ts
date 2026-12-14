@@ -46,7 +46,7 @@ import {
   splitUtcToLocal,
   toUtcStorage,
   toViewerZoneRequest
-} from "@/src/components/Dashboard/profile/mentor-calendar/mentorCalendarUtils"
+} from "@/src/utils/timezone"
 import { SearchUserProfile } from "@/src/db/data-access/profile/query"
 import type {
   AvailabilitySlotItem,
@@ -77,6 +77,7 @@ import { updateUserProfile } from "@/src/db/data-access/profile/query"
 import { GetUserRewardBalance } from "@/src/db/data-access/reward/query"
 import { AddRecommendationAction } from "@/src/server-actions/Recommendation/recommendation"
 import {
+  DEFAULT_TIMEZONE,
   EXPORT_ALL_LIMIT,
   MENTORSHIP_RP_THRESHOLD_ENABLED,
   REPUTATION_POINTS_REWARD_ID,
@@ -90,6 +91,7 @@ import {
   expandOccurrences,
   MIN_DURATION_MINS,
   nextOccurrenceDate,
+  toEndMins,
   toMins
 } from "@/src/utils/time"
 import { SendSystemNotification } from "@/src/services/system-notification/SystemNotification.utils"
@@ -165,7 +167,7 @@ export const GetMentorSuggestableSlotsAction = CreateServerAction(
       // here to the zone this row was itself saved under, then handled by
       // the exact same date-expansion logic as before (unchanged below).
       const slots = rawSlots.map((s) => {
-        const tz = s.timezone || "Asia/Karachi"
+        const tz = s.timezone || DEFAULT_TIMEZONE
         return {
           id: s.id,
           date: s.repeat_start_date,
@@ -184,8 +186,8 @@ export const GetMentorSuggestableSlotsAction = CreateServerAction(
         acceptedBookings.some(
           (r) =>
             r.session_date === dateStr &&
-            toMins(r.start_time) < toMins(slotEnd) &&
-            toMins(slotStart) < toMins(r.end_time)
+            toMins(r.start_time) < toEndMins(slotEnd, slotStart) &&
+            toMins(slotStart) < toEndMins(r.end_time, r.start_time)
         )
 
       for (const slot of slots) {
@@ -298,7 +300,7 @@ export const UpdateAvailabilitySlotsAction = CreateServerAction(
       }
 
       const profile = await SearchUserProfile(mentorId)
-      const currentTimezone = profile?.timezone || "Asia/Karachi"
+      const currentTimezone = profile?.timezone || DEFAULT_TIMEZONE
 
       const utcSlots: MentorAvailabilitySlotPayload[] = slots.map((slot) => {
         const timezone = slot.timezone || currentTimezone
@@ -450,9 +452,9 @@ export const CreateSessionRequestAction = CreateServerAction(
       // mentees (potentially in different zones) get compared against each
       // other (group-session grouping) and the mentor needs to see their
       // own sessions in their own zone.
-      const menteeTimezone = authUser.profile?.timezone || "Asia/Karachi"
+      const menteeTimezone = authUser.profile?.timezone || DEFAULT_TIMEZONE
       const mentorProfile = await SearchUserProfile(payload.mentorId)
-      const mentorTimezone = mentorProfile?.timezone || "Asia/Karachi"
+      const mentorTimezone = mentorProfile?.timezone || DEFAULT_TIMEZONE
 
       const startUtc = toUtcStorage(
         payload.sessionDate,
@@ -506,11 +508,11 @@ export const CreateSessionRequestAction = CreateServerAction(
       }
 
       const requestedStart = toMins(startTime)
-      const requestedEnd = toMins(endTime)
+      const requestedEnd = toEndMins(endTime, startTime)
       if (
         requestedEnd - requestedStart < MIN_DURATION_MINS ||
         requestedStart < toMins(slot.start_time) ||
-        requestedEnd > toMins(slot.end_time)
+        requestedEnd > toEndMins(slot.end_time, slot.start_time)
       ) {
         return { error: "Selected time is outside the mentor's availability" }
       }
@@ -557,6 +559,7 @@ export const CreateSessionRequestAction = CreateServerAction(
       const alreadyRequested = await HasPendingSessionRequest(
         authUser.unique_id,
         payload.mentorId,
+        mentorTimezone,
         sessionDate,
         requestedStart,
         requestedEnd,
@@ -569,6 +572,7 @@ export const CreateSessionRequestAction = CreateServerAction(
 
       const alreadyBooked = await HasAcceptedOverlap(
         payload.mentorId,
+        mentorTimezone,
         sessionDate,
         requestedStart,
         requestedEnd,
@@ -952,7 +956,7 @@ export const GetEngagementsAction = CreateServerAction(true, async () => {
   try {
     const authUser = await AuthUserAction()
     if (!authUser) return { error: "Unauthorised" }
-    const viewerTimezone = authUser.profile?.timezone || "Asia/Karachi"
+    const viewerTimezone = authUser.profile?.timezone || DEFAULT_TIMEZONE
 
     const requests = await GetEngagementsForUser(authUser.unique_id)
     const feedbackMap = await GetFeedbackSubmittersForSessions(
@@ -1345,7 +1349,6 @@ export const SuggestNewSlotAction = CreateServerAction(
 /** Mentee picks one of the suggested slots and resubmits the request. */
 interface ResubmitSessionRequestPayload {
   requestId: number
-  mentorId: string
   slotId: number
   sessionDate: string
   startTime: string
@@ -1359,13 +1362,21 @@ export const ResubmitSessionRequestAction = CreateServerAction(
       const authUser = await AuthUserAction()
       if (!authUser) return { error: "Unauthorised" }
 
+      const existingRequest = await GetSessionRequestById(payload.requestId)
+      if (!existingRequest) {
+        return { error: "Request not found or cannot be resubmitted" }
+      }
+
       // Same normalization as CreateSessionRequestAction — payload arrives
       // in the resubmitting mentee's own zone (MentorCalendar.tsx builds it
       // from viewer-zone-converted slot display); stored in the mentor's own
       // zone so this row stays comparable with every other request for them.
-      const menteeTimezone = authUser.profile?.timezone || "Asia/Karachi"
-      const mentorProfile = await SearchUserProfile(payload.mentorId)
-      const mentorTimezone = mentorProfile?.timezone || "Asia/Karachi"
+      // mentorId comes from the request row itself, not the client payload —
+      // trusting the client here would let a spoofed mentorId convert these
+      // times against the wrong mentor's zone.
+      const menteeTimezone = authUser.profile?.timezone || DEFAULT_TIMEZONE
+      const mentorProfile = await SearchUserProfile(existingRequest.mentor_id)
+      const mentorTimezone = mentorProfile?.timezone || DEFAULT_TIMEZONE
       const startUtc = toUtcStorage(
         payload.sessionDate,
         payload.startTime,
@@ -1676,7 +1687,7 @@ export const GetSessionDetailsAction = CreateServerAction(
 async function getUpcomingAvailabilityOccurrences() {
   const rawRows = await GetAvailabilitySlotsList()
   const rows = rawRows.map((row) => {
-    const timezone = row.timezone || "Asia/Karachi"
+    const timezone = row.timezone || DEFAULT_TIMEZONE
     return {
       ...row,
       start_time: splitUtcToLocal(row.start_time, timezone).time,

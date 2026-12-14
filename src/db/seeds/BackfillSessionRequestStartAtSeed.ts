@@ -1,13 +1,12 @@
 import { eq, isNull, or } from "drizzle-orm"
 import { db } from ".."
 import { sessionRequestsTable } from "../schema"
-import { toUtcStorage } from "@/src/components/Dashboard/profile/mentor-calendar/mentorCalendarUtils"
-
-const DEFAULT_TIMEZONE = "Asia/Karachi"
+import { toUtcStorage } from "@/src/utils/timezone"
+import { DEFAULT_TIMEZONE } from "@/src/utils/constants"
 
 /** One-time backfill: fills start_at/end_at (added after session_requests
  * already had data) from each row's own session_date/start_time/end_time —
- * always interpreted as Asia/Karachi, the zone this app implicitly assumed
+ * always interpreted as DEFAULT_TIMEZONE, the zone this app implicitly assumed
  * for every booking before per-user timezones existed (same assumption as
  * MigrateMentorAvailabilityToSlotsSeed; deliberately NOT a mentor/mentee's
  * current profile.timezone, which may have changed since the request was

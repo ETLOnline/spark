@@ -4,6 +4,7 @@ import { AdvisorRequestStatus } from "@/src/types/AdvisorRequest/AdvisorRequest"
 import { MilestoneStatus } from "@/src/types/Milestone/Milestone"
 import { PostStatus } from "@/src/types/Post/PostStatus"
 import type { PostModerationResult } from "@/src/services/ai/schemas/postCheck.schema"
+import { DEFAULT_TIMEZONE } from "@/src/utils/constants"
 import {
   integer,
   pgTable,
@@ -199,7 +200,7 @@ export const profileTable = pgTable("profile", {
   professional_title: varchar("professional_title"),
   company: varchar("company"),
   engagement_type: varchar("engagement_type"),
-  timezone: varchar("timezone").notNull().default("Asia/Karachi"),
+  timezone: varchar("timezone").notNull().default(DEFAULT_TIMEZONE),
   is_mentor_active: boolean("is_mentor_active").notNull().default(false),
   total_completed_sessions: integer("total_completed_sessions")
     .notNull()
@@ -243,15 +244,6 @@ export type InsertMentorAvailability =
 export type SelectMentorAvailability =
   typeof mentorAvailabilityTable.$inferSelect
 
-export const mentorAvailabilityRelations = relations(
-  mentorAvailabilityTable,
-  ({ many }) => ({
-    sessionRequests: many(sessionRequestsTable, {
-      relationName: "mentorAvailabilityToRequests"
-    })
-  })
-)
-
 /**
  * Replacement for mentor_availability — old table is left untouched, existing
  * rows are migrated into this one (see migration SQL). start_time/end_time
@@ -278,7 +270,7 @@ export const mentorAvailabilitySlotsTable = pgTable(
     repeat_type: varchar("repeat_type").notNull().default("none"),
     repeat_start_date: varchar("repeat_start_date").notNull(),
     repeat_end_date: varchar("repeat_end_date"),
-    timezone: varchar("timezone").notNull().default("Asia/Karachi"),
+    timezone: varchar("timezone").notNull().default(DEFAULT_TIMEZONE),
     ...timestamps
   }
 )
@@ -303,13 +295,14 @@ export const sessionRequestsTable = pgTable("session_requests", {
   // True UTC instant of this request's anchor occurrence (same string shape
   // as mentor_availability_slots.start_time/end_time), alongside the legacy
   // session_date/start_time/end_time above (which stay mentor-zone-
-  // normalized for every existing comparison/overlap query). Nullable: only
-  // populated for requests created after this column was added — display
-  // code falls back to the legacy fields when null. Lets an accepted
-  // booking convert correctly for EVERY viewer's own zone, independent of
-  // whichever zone was active when it was booked.
-  start_at: varchar("start_at"),
-  end_at: varchar("end_at"),
+  // normalized for display, but are frozen to whatever zone was active when
+  // each row was written — start_at/end_at are what overlap/conflict checks
+  // compare against, since they stay correct even after a mentor changes
+  // zones). Backfilled for every pre-existing row by
+  // BackfillSessionRequestStartAtSeed — run that once before deploying a
+  // build that assumes these are NOT NULL.
+  start_at: varchar("start_at").notNull(),
+  end_at: varchar("end_at").notNull(),
   session_type: varchar("session_type").notNull(),
   topic: varchar("topic").notNull(),
   description: varchar("description"),
@@ -349,15 +342,10 @@ export const sessionRequestsRelations = relations(
       references: [spacesTable.id],
       relationName: "sessionRequestToSpace"
     }),
-    availabilitySlot: one(mentorAvailabilityTable, {
+    availabilitySlot: one(mentorAvailabilitySlotsTable, {
       fields: [sessionRequestsTable.availability_slot_id],
-      references: [mentorAvailabilityTable.id],
+      references: [mentorAvailabilitySlotsTable.id],
       relationName: "sessionRequestToSlot"
-    }),
-    mentorAvailability: one(mentorAvailabilityTable, {
-      fields: [sessionRequestsTable.mentor_id],
-      references: [mentorAvailabilityTable.mentor_id],
-      relationName: "mentorAvailabilityToRequests"
     })
   })
 )

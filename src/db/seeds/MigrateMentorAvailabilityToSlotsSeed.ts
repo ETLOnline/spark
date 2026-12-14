@@ -5,17 +5,17 @@ import {
   mentorAvailabilitySlotsTable,
   profileTable
 } from "../schema"
-import { toUtcStorage } from "@/src/components/Dashboard/profile/mentor-calendar/mentorCalendarUtils"
-
-const DEFAULT_TIMEZONE = "Asia/Karachi"
+import { toUtcStorage } from "@/src/utils/timezone"
+import { DEFAULT_TIMEZONE } from "@/src/utils/constants"
 
 /** One-time backfill: copies every row from the old mentor_availability
  * table into mentor_availability_slots, converting the naive local
  * date/start_time/end_time into real UTC datetimes using each mentor's
- * profile.timezone (defaulting to Asia/Karachi — the zone this app has
+ * profile.timezone (defaulting to DEFAULT_TIMEZONE — the zone this app has
  * implicitly assumed since launch — for any mentor who hasn't set one).
- * The old table is left untouched. Safe to re-run: re-migrating a mentor
- * replaces their previously-migrated rows rather than duplicating them. */
+ * The old table is left untouched. Safe to re-run: a mentor who already has
+ * rows in mentor_availability_slots is skipped entirely, rather than having
+ * those rows deleted and re-inserted. */
 export const MigrateMentorAvailabilityToSlotsSeed = async () => {
   return await db.transaction(async (tx) => {
     try {
@@ -24,13 +24,25 @@ export const MigrateMentorAvailabilityToSlotsSeed = async () => {
         `📊 Found ${oldRows.length} rows in mentor_availability to migrate`
       )
 
+      const alreadyMigratedRows = await tx
+        .selectDistinct({ mentor_id: mentorAvailabilitySlotsTable.mentor_id })
+        .from(mentorAvailabilitySlotsTable)
+      const alreadyMigratedMentorIds = new Set(
+        alreadyMigratedRows.map((r) => r.mentor_id)
+      )
+
       const timezoneByMentor = new Map<string, string>()
-      const migratedMentorIds = new Set<string>()
+      const touchedMentorIds = new Set<string>()
 
       let migrated = 0
       let skipped = 0
 
       for (const row of oldRows) {
+        if (alreadyMigratedMentorIds.has(row.mentor_id)) {
+          skipped++
+          continue
+        }
+
         let timezone = timezoneByMentor.get(row.mentor_id)
         if (!timezone) {
           const [profile] = await tx
@@ -45,15 +57,6 @@ export const MigrateMentorAvailabilityToSlotsSeed = async () => {
         try {
           const start = toUtcStorage(row.date, row.start_time, timezone)
           const end = toUtcStorage(row.date, row.end_time, timezone)
-
-          // First row touched for this mentor in this run — clear any stale
-          // rows from a previous partial/re-run before inserting fresh ones.
-          if (!migratedMentorIds.has(row.mentor_id)) {
-            await tx
-              .delete(mentorAvailabilitySlotsTable)
-              .where(eq(mentorAvailabilitySlotsTable.mentor_id, row.mentor_id))
-            migratedMentorIds.add(row.mentor_id)
-          }
 
           await tx.insert(mentorAvailabilitySlotsTable).values({
             mentor_id: row.mentor_id,
@@ -70,6 +73,7 @@ export const MigrateMentorAvailabilityToSlotsSeed = async () => {
           })
 
           migrated++
+          touchedMentorIds.add(row.mentor_id)
         } catch (rowError) {
           console.warn(
             `⚠️  Skipping mentor_availability.id=${row.id} (mentor ${row.mentor_id}) — ${
@@ -81,7 +85,7 @@ export const MigrateMentorAvailabilityToSlotsSeed = async () => {
       }
 
       console.log(
-        `✅ Migration complete — migrated: ${migrated}, skipped: ${skipped}, mentors touched: ${migratedMentorIds.size}`
+        `✅ Migration complete — migrated: ${migrated}, skipped: ${skipped}, mentors touched: ${touchedMentorIds.size}`
       )
     } catch (e) {
       console.error("❌ MigrateMentorAvailabilityToSlotsSeed failed:", e)

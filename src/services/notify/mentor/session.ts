@@ -3,9 +3,10 @@
 import moment from "moment-timezone"
 import { AddToQueue } from "../../queue/addToQueue"
 import { createAbsoluteUrl, getSiteLogoUrl } from "@/src/utils/clientHelper"
+import { DEFAULT_TIMEZONE } from "@/src/utils/constants"
 import { SelectSessionRequest } from "@/src/db/schema"
 import { GetMentorAvailabilitySlots } from "@/src/db/data-access/mentor/query"
-import { splitUtcToLocal } from "@/src/components/Dashboard/profile/mentor-calendar/mentorCalendarUtils"
+import { splitUtcToLocal } from "@/src/utils/timezone"
 
 async function buildSuggestedSlotsHtml(request: SelectSessionRequest) {
   const keys = Array.from(
@@ -27,7 +28,7 @@ async function buildSuggestedSlotsHtml(request: SelectSessionRequest) {
     .map(({ date, slot }) => {
       const dateLabel = moment(date, "YYYY-MM-DD").format("ddd, MMM D, YYYY")
       if (!slot) return dateLabel
-      const tz = slot.timezone || "Asia/Karachi"
+      const tz = slot.timezone || DEFAULT_TIMEZONE
       const start = moment(
         splitUtcToLocal(slot.start_time, tz).time,
         "HH:mm"
