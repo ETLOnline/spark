@@ -102,7 +102,7 @@ export default function MentorshipAnalyticsView() {
         {
           label: "Total mentors",
           value: mentorship.total.toLocaleString(),
-          sub: "Registered with the Mentor role",
+          sub: "Users with mentorship enabled",
           icon: GraduationCap,
           href: "/admin/analytics/mentorship/mentors?status=total"
         },

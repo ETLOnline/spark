@@ -17,13 +17,6 @@ const roleSeedList = [
     entity_id: null
   },
   {
-    name: "Mentor",
-    role_type: "GLOBAL",
-    slug: "mentor",
-    entity_type: null,
-    entity_id: null
-  },
-  {
     name: "Student",
     role_type: "GLOBAL",
     slug: "student",

@@ -1,4 +1,4 @@
-import { sql } from "drizzle-orm"
+import { SQL, sql } from "drizzle-orm"
 import { db } from "../../.."
 import {
   RawMentorTotalsRow,
@@ -6,9 +6,32 @@ import {
   RawMentorRankingRow
 } from "@/src/types/Reporting/raw-rows.reporting-types"
 import { RANKING_LIMIT } from "../constants"
+import { permissions } from "@/src/utils/constants"
 
 /**
- * total/active/verified describe MENTOR-ROLE USERS (role = "Mentor"), not
+ * A "mentor" is any enabled user holding a role that grants the
+ * mentorship.add_availibility permission — the standalone "Mentor" role was
+ * removed, so mentors are now (primarily) Industry Professionals with
+ * mentorship enabled. Same rule as GetMentors/GetMentorsList
+ * (db/data-access/mentor/query.ts, via getRoleIdsWithPermission), so these
+ * KPIs agree with the admin Mentors list. Written as EXISTS so a user with
+ * several qualifying roles is counted once, and so revoking/granting the
+ * permission is reflected on the next read.
+ */
+const isMentorUser = (userIdColumn: SQL) => sql`
+  exists (
+    select 1
+    from user_roles ur
+    inner join role_permissions rp on rp.role_id = ur.role_id
+    inner join permissions perm on perm.id = rp.permission_id
+    where ur.user_id = ${userIdColumn}
+      and perm.namespace = 'mentorship'
+      and perm.action = ${permissions.mentorship.addAvailability}
+  )
+`
+
+/**
+ * total/active/verified describe MENTOR USERS (see isMentorUser above), not
  * sessions. `active` = profile.is_mentor_active, which has NO recency logic
  * — it's true once title+company are filled and the mentor has EVER added
  * >=1 availability slot, with no date check, so a mentor dormant for a year
@@ -20,10 +43,10 @@ export async function GetMentorTotalsRaw(): Promise<RawMentorTotalsRow> {
       count(*) as total,
       count(*) filter (where p.is_mentor_active = true) as active,
       count(*) filter (where p.verified = true) as verified
-    from user_roles ur
-    inner join roles r on r.id = ur.role_id and r.name = 'Mentor'
-    inner join users u on u.unique_id = ur.user_id and u.disabled = false
-    left join profile p on p.user_id = ur.user_id
+    from users u
+    left join profile p on p.user_id = u.unique_id
+    where u.disabled = false
+      and ${isMentorUser(sql.raw("u.unique_id"))}
   `)
   return rows[0] as unknown as RawMentorTotalsRow
 }
@@ -89,9 +112,7 @@ export async function GetMentorRankingRaw(): Promise<RawMentorRankingRow[]> {
       coalesce(s.completed, 0) as sessions_completed,
       coalesce(s.rejected, 0) as sessions_rejected,
       coalesce(f.total, 0) as feedback_total
-    from user_roles ur
-    inner join roles r on r.id = ur.role_id and r.name = 'Mentor'
-    inner join users u on u.unique_id = ur.user_id and u.disabled = false
+    from users u
     left join lateral (
       select
         count(*) as total,
@@ -118,7 +139,9 @@ export async function GetMentorRankingRaw(): Promise<RawMentorRankingRow[]> {
       from mentorship_feedback mf
       where mf.recipient_id = u.unique_id
     ) f on true
-    where coalesce(s.completed, 0) > 0
+    where u.disabled = false
+      and ${isMentorUser(sql.raw("u.unique_id"))}
+      and coalesce(s.completed, 0) > 0
     order by coalesce(s.completed, 0) desc
     limit ${RANKING_LIMIT}
   `)
