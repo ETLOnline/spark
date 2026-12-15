@@ -94,7 +94,7 @@ export const siteRoutes: SiteRoutes = {
     },
     // Mentor-only item (users who can add availability)
     {
-      title: "View Your Calendar",
+      title: "Your Calendar",
       url: "/profile/availability",
       icon: CalendarDays,
       permission: MENTOR_PERMISSION
