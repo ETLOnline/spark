@@ -35,6 +35,7 @@ export default function SpaceSettings({
   const [currentSpace, setCurrentSpace] = useAtom(spaceStore.currentSpace)
 
   const isCommunityFypEnabled = !!ssrSpace.channel?.community?.is_FYP_enable
+  const isMentorshipSpace = !ssrSpace.channel_id
 
   const [
     attachingSpaceFeatures,
@@ -153,13 +154,17 @@ export default function SpaceSettings({
       name: feature.feature_name,
       description: feature.feature_description || ""
     })),
-    {
-      key: "is_FYP_enable",
-      name: "Enable FYP",
-      description: "Enable or disable FYP feature to request advisor.",
-      disabled: !isCommunityFypEnabled,
-      disabledMessage: "FYP feature is disabled by the community admin"
-    }
+    ...(isMentorshipSpace
+      ? []
+      : [
+          {
+            key: "is_FYP_enable",
+            name: "Enable FYP",
+            description: "Enable or disable FYP feature to request advisor.",
+            disabled: !isCommunityFypEnabled,
+            disabledMessage: "FYP feature is disabled by the community admin"
+          }
+        ])
   ]
 
   return (
