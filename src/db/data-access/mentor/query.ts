@@ -8,6 +8,7 @@ import {
   gte,
   ilike,
   inArray,
+  isNotNull,
   isNull,
   lte,
   ne,
@@ -417,7 +418,13 @@ export async function HasPendingSessionRequest(
       and(
         eq(sessionRequestsTable.mentee_id, menteeId),
         eq(sessionRequestsTable.mentor_id, mentorId),
-        eq(sessionRequestsTable.status, "pending")
+        eq(sessionRequestsTable.status, "pending"),
+        // start_at/end_at are nullable until BackfillSessionRequestStartAtSeed
+        // has run in this environment — excluding unbackfilled rows here
+        // avoids comparing against garbage, at the cost of not catching a
+        // conflict against one of those rows until the backfill completes.
+        isNotNull(sessionRequestsTable.start_at),
+        isNotNull(sessionRequestsTable.end_at)
       )
     )
 
@@ -426,8 +433,8 @@ export async function HasPendingSessionRequest(
   // booked), so this stays comparable with startMins/endMins/sessionDate,
   // which the caller already computed in the mentor's current zone.
   return existing.some((r) => {
-    const start = splitUtcToLocal(r.start_at, mentorTimezone)
-    const end = splitUtcToLocal(r.end_at, mentorTimezone)
+    const start = splitUtcToLocal(r.start_at as string, mentorTimezone)
+    const end = splitUtcToLocal(r.end_at as string, mentorTimezone)
     return (
       startMins < toEndMins(end.time, start.time) &&
       toMins(start.time) < endMins &&
@@ -838,6 +845,12 @@ export async function HasAcceptedOverlap(
       and(
         eq(sessionRequestsTable.mentor_id, mentorId),
         eq(sessionRequestsTable.status, "accepted"),
+        // start_at/end_at are nullable until BackfillSessionRequestStartAtSeed
+        // has run in this environment — excluding unbackfilled rows here
+        // avoids comparing against garbage, at the cost of not catching a
+        // conflict against one of those rows until the backfill completes.
+        isNotNull(sessionRequestsTable.start_at),
+        isNotNull(sessionRequestsTable.end_at),
         ...(isGroup && menteeId
           ? [eq(sessionRequestsTable.mentee_id, menteeId)]
           : [])
@@ -849,8 +862,8 @@ export async function HasAcceptedOverlap(
   // was accepted), so this stays comparable with startMins/endMins/sessionDate,
   // which the caller already computed in the mentor's current zone.
   return accepted.some((booking) => {
-    const start = splitUtcToLocal(booking.start_at, mentorTimezone)
-    const end = splitUtcToLocal(booking.end_at, mentorTimezone)
+    const start = splitUtcToLocal(booking.start_at as string, mentorTimezone)
+    const end = splitUtcToLocal(booking.end_at as string, mentorTimezone)
     const bookedStart = toMins(start.time)
     const bookedEnd = toEndMins(end.time, start.time)
     return (

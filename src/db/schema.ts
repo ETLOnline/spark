@@ -246,7 +246,8 @@ export type SelectMentorAvailability =
 
 /**
  * Replacement for mentor_availability — old table is left untouched, existing
- * rows are migrated into this one (see migration SQL). start_time/end_time
+ * rows are migrated into this one by MigrateMentorAvailabilityToSlotsSeed
+ * (a one-time seed, not a SQL migration). start_time/end_time
  * are combined UTC datetime text, same storage style as created_at/updated_at
  * (e.g. "2026-12-10 09:00:00.000000+00"), instead of separate date/time-of-day
  * fields. repeat_start_date is new — the old table only had repeat_end_date,
@@ -298,11 +299,14 @@ export const sessionRequestsTable = pgTable("session_requests", {
   // normalized for display, but are frozen to whatever zone was active when
   // each row was written — start_at/end_at are what overlap/conflict checks
   // compare against, since they stay correct even after a mentor changes
-  // zones). Backfilled for every pre-existing row by
-  // BackfillSessionRequestStartAtSeed — run that once before deploying a
-  // build that assumes these are NOT NULL.
-  start_at: varchar("start_at").notNull(),
-  end_at: varchar("end_at").notNull(),
+  // zones). Nullable for now: populated for every new row going forward, and
+  // backfilled for pre-existing rows by BackfillSessionRequestStartAtSeed,
+  // but the column only becomes NOT NULL (via a follow-up migration) once
+  // the backfill has been confirmed to have run in every environment —
+  // declaring it NOT NULL here before that migration exists would make the
+  // schema disagree with the actual database.
+  start_at: varchar("start_at"),
+  end_at: varchar("end_at"),
   session_type: varchar("session_type").notNull(),
   topic: varchar("topic").notNull(),
   description: varchar("description"),
