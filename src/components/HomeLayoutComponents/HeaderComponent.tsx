@@ -3,10 +3,11 @@ import React, { Suspense, useState } from "react"
 import "./header.css"
 import { LinkAsButton } from "@/src/components/LinkAsButton/LinkAsButton"
 import { SignedIn, SignedOut, UserButton } from "@clerk/nextjs"
+import { LogoutConfirmButton } from "@/src/components/common/LogoutConfirmButton"
 import ModeToggle from "../ThemeProvider/ThemeToggle"
 import { motion } from "framer-motion"
 import Image from "next/image"
-import { LogIn, Logs, Sparkles } from "lucide-react"
+import { LayoutDashboard, LogIn, Logs, Sparkles } from "lucide-react"
 import Link from "next/link"
 import {
   Sheet,
@@ -101,6 +102,11 @@ function Header() {
                   <ModeToggle />
                 </div>
                 <SignedIn>
+                  <LinkAsButton href="/profile" variant={"outline"}>
+                    <span className="hidden sm:inline">Profile Dashboard</span>
+                    <LayoutDashboard className="w-4 h-4" />
+                  </LinkAsButton>
+                  <LogoutConfirmButton />
                   <UserButton userProfileUrl="/profile" />
                 </SignedIn>
                 <SignedOut>
