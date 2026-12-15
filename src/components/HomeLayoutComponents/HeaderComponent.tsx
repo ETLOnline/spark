@@ -3,7 +3,6 @@ import React, { Suspense, useState } from "react"
 import "./header.css"
 import { LinkAsButton } from "@/src/components/LinkAsButton/LinkAsButton"
 import { SignedIn, SignedOut, UserButton } from "@clerk/nextjs"
-import { LogoutConfirmButton } from "@/src/components/common/LogoutConfirmButton"
 import ModeToggle from "../ThemeProvider/ThemeToggle"
 import { motion } from "framer-motion"
 import Image from "next/image"
@@ -106,8 +105,15 @@ function Header() {
                     <span className="hidden sm:inline">Profile Dashboard</span>
                     <LayoutDashboard className="w-4 h-4" />
                   </LinkAsButton>
-                  <LogoutConfirmButton />
-                  <UserButton userProfileUrl="/profile" />
+                  <UserButton
+                    appearance={{
+                      elements: {
+                        userButtonPopoverActionButton__manageAccount: {
+                          display: "none"
+                        }
+                      }
+                    }}
+                  />
                 </SignedIn>
                 <SignedOut>
                   <LinkAsButton href="/sign-in" variant={"outline"}>
