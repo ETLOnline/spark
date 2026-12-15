@@ -13,6 +13,7 @@ interface BreadcrumbItemType {
   label: string
   href: string
   isCurrent: boolean
+  clickable?: boolean
 }
 
 interface Props {
@@ -35,6 +36,8 @@ const HeaderBreadcrumbs = ({ breadcrumbs }: Props) => {
               >
                 {crumb.isCurrent ? (
                   <BreadcrumbPage>{crumb.label}</BreadcrumbPage>
+                ) : crumb.clickable === false ? (
+                  <span>{crumb.label}</span>
                 ) : (
                   <BreadcrumbLink href={crumb.href}>
                     {crumb.label}
