@@ -23,6 +23,7 @@ import { UpdateSpaceAction } from "@/src/server-actions/Space/Space"
 import { toast } from "@/src/hooks/use-toast"
 import { useAtom } from "jotai"
 import { spaceStore } from "@/src/store/space/spaceStore"
+import { isMentorshipSpace } from "@/src/utils/helpers"
 
 export default function SpaceSettings({
   space,
@@ -35,6 +36,7 @@ export default function SpaceSettings({
   const [currentSpace, setCurrentSpace] = useAtom(spaceStore.currentSpace)
 
   const isCommunityFypEnabled = !!ssrSpace.channel?.community?.is_FYP_enable
+  const isSpaceMentorship = isMentorshipSpace(ssrSpace)
 
   const [
     attachingSpaceFeatures,
@@ -153,13 +155,17 @@ export default function SpaceSettings({
       name: feature.feature_name,
       description: feature.feature_description || ""
     })),
-    {
-      key: "is_FYP_enable",
-      name: "Enable FYP",
-      description: "Enable or disable FYP feature to request advisor.",
-      disabled: !isCommunityFypEnabled,
-      disabledMessage: "FYP feature is disabled by the community admin"
-    }
+    ...(isSpaceMentorship
+      ? []
+      : [
+          {
+            key: "is_FYP_enable",
+            name: "Enable FYP",
+            description: "Enable or disable FYP feature to request advisor.",
+            disabled: !isCommunityFypEnabled,
+            disabledMessage: "FYP feature is disabled by the community admin"
+          }
+        ])
   ]
 
   return (
