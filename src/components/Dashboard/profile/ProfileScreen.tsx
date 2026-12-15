@@ -48,7 +48,13 @@ import {
   CardTitle,
   CardContent
 } from "@/src/components/ui/card"
-import { generateUrl, getPagePath, getUserRole } from "@/src/utils/helpers"
+import {
+  canViewTrustEngine,
+  generateUrl,
+  getPagePath,
+  getUserRole,
+  userHasGlobalRole
+} from "@/src/utils/helpers"
 import {
   MENTORSHIP_RP_THRESHOLD_ENABLED,
   REPUTATION_POINTS_REWARD_ID
@@ -168,16 +174,25 @@ export default function ProfileScreen({
   const [hasAdvisorRequestPermission, setHasAdvisorRequestPermission] =
     useState(false)
 
+  // Trust Engine visibility (SW-602) — shared rule with the dashboard page
+  // and the Trust Engine server actions. hasAvailabilityPermission is the
+  // profile owner's mentor flag (fetched below); viewerCanAccess/viewerIsAdmin
+  // are the viewer's own, from the permission store.
   const viewerIsAdmin = useAtomValue(userStore.SuperAdmin)
   const { canAccess: viewerCanAccess } = usePermissionChecker("global")
-  const viewerIsStudent = !!getUserRole(authUser)?.includes("Student")
-  const ownerIsFaculty = !!getUserRole(user)?.includes("Faculty")
-  const shouldHideTrustEngine =
-    !isMyProfile &&
-    viewerIsStudent &&
-    !viewerIsAdmin &&
-    !viewerCanAccess("mentorship.add_availibility") &&
-    (ownerIsFaculty || hasAvailabilityPermission)
+  const canSeeTrustEngine = canViewTrustEngine(
+    {
+      uniqueId: authUser?.unique_id ?? "",
+      isStudent: userHasGlobalRole(authUser, "Student"),
+      isSuperAdmin: viewerIsAdmin,
+      isMentor: viewerCanAccess("mentorship.add_availibility")
+    },
+    {
+      uniqueId: user.unique_id,
+      isFaculty: userHasGlobalRole(user, "Faculty"),
+      isMentor: hasAvailabilityPermission
+    }
+  )
 
   const [, , , profileSkills, profileInterests] = useUserProfile()
 
@@ -468,7 +483,7 @@ export default function ProfileScreen({
             />
 
             {/* Trust Engine Section  */}
-            {isFeatureEnable && !shouldHideTrustEngine && (
+            {isFeatureEnable && canSeeTrustEngine && (
               <TrustEngineCard user={user} isMyProfile={isMyProfile} />
             )}
 
@@ -573,7 +588,7 @@ export default function ProfileScreen({
           {/* Right Column */}
           <div className="space-y-4 sm:space-y-6">
             {/* Your Standing Card */}
-            {isFeatureEnable && !shouldHideTrustEngine && (
+            {isFeatureEnable && canSeeTrustEngine && (
               <Card className="p-4 sm:p-6 spark-gradient-panel-bg">
                 <CardTitle className="font-semibold text-foreground mb-4 flex items-center gap-2">
                   {isMyProfile ? "Your Standing" : "Standing"}
