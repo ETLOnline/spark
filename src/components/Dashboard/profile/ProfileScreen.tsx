@@ -54,6 +54,7 @@ import {
   REPUTATION_POINTS_REWARD_ID
 } from "@/src/utils/constants"
 import { PermissionChecker } from "@/src/lib/PermissionCheker"
+import { usePermissionChecker } from "@/src/hooks/usePermissionChecker"
 import { GetUserPermissionsParsedAction } from "@/src/server-actions/UserRoles/UserRole"
 import { UpdateUserProfilePictureAction } from "@/src/server-actions/User/User"
 import { useServerAction } from "@/src/hooks/useServerAction"
@@ -166,6 +167,17 @@ export default function ProfileScreen({
     useState(false)
   const [hasAdvisorRequestPermission, setHasAdvisorRequestPermission] =
     useState(false)
+
+  const viewerIsAdmin = useAtomValue(userStore.SuperAdmin)
+  const { canAccess: viewerCanAccess } = usePermissionChecker("global")
+  const viewerIsStudent = !!getUserRole(authUser)?.includes("Student")
+  const ownerIsFaculty = !!getUserRole(user)?.includes("Faculty")
+  const shouldHideTrustEngine =
+    !isMyProfile &&
+    viewerIsStudent &&
+    !viewerIsAdmin &&
+    !viewerCanAccess("mentorship.add_availibility") &&
+    (ownerIsFaculty || hasAvailabilityPermission)
 
   const [, , , profileSkills, profileInterests] = useUserProfile()
 
@@ -456,7 +468,7 @@ export default function ProfileScreen({
             />
 
             {/* Trust Engine Section  */}
-            {isFeatureEnable && (
+            {isFeatureEnable && !shouldHideTrustEngine && (
               <TrustEngineCard user={user} isMyProfile={isMyProfile} />
             )}
 
@@ -561,7 +573,7 @@ export default function ProfileScreen({
           {/* Right Column */}
           <div className="space-y-4 sm:space-y-6">
             {/* Your Standing Card */}
-            {isFeatureEnable && (
+            {isFeatureEnable && !shouldHideTrustEngine && (
               <Card className="p-4 sm:p-6 spark-gradient-panel-bg">
                 <CardTitle className="font-semibold text-foreground mb-4 flex items-center gap-2">
                   {isMyProfile ? "Your Standing" : "Standing"}
