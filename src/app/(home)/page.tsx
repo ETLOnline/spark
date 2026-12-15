@@ -447,9 +447,12 @@ export default function HomePage() {
   const isUserLoading = Boolean(useAtomValue(userStore.LoadingUser))
   const { canAccess } = usePermissionChecker("global")
   const showAllMentorshipCtas = !isSignedIn || isUserLoading
-  const showMentorCta = showAllMentorshipCtas || canAccess(MENTOR_PERMISSION)
-  const showFindMentorCta =
-    showAllMentorshipCtas || canAccess(STUDENT_PERMISSION)
+  const isMentor = canAccess(MENTOR_PERMISSION)
+  const isStudent = canAccess(STUDENT_PERMISSION)
+  // Mentors get the mentor CTA; everyone else gets Find a Mentor.
+  // Users who are both mentor and student get both.
+  const showMentorCta = showAllMentorshipCtas || isMentor
+  const showFindMentorCta = showAllMentorshipCtas || !isMentor || isStudent
 
   useEffect(() => {
     const fetchData = async () => {

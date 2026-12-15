@@ -19,7 +19,7 @@ import {
   User,
   Group
 } from "lucide-react"
-import { MENTOR_PERMISSION, STUDENT_PERMISSION } from "@/src/utils/constants"
+import { MENTOR_PERMISSION } from "@/src/utils/constants"
 
 export const siteRoutes: SiteRoutes = {
   navMain: [
@@ -81,12 +81,10 @@ export const siteRoutes: SiteRoutes = {
       url: "/communities",
       icon: Group
     },
-    // Student-only item
     {
       title: "Find a Mentor",
       url: "/mentors",
-      icon: SearchCheck,
-      permission: STUDENT_PERMISSION
+      icon: SearchCheck
     },
     {
       title: "Advisor's Requests",
