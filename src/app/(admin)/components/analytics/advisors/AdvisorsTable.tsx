@@ -27,7 +27,10 @@ import {
   ADVISOR_FILTER_DESCRIPTIONS,
   ADVISOR_FILTER_TITLES,
   ADVISOR_PAGE_SIZE,
+  ADVISOR_REQUEST_STATUS_META,
+  ADVISOR_ROUTES,
   ADVISOR_TABLE_COLUMNS,
+  DRILLDOWN_LINK_CLASS,
   emptyPage,
   toExternalUrl
 } from "./constants"
@@ -36,6 +39,7 @@ import {
   GetAdminAdvisorsListAction
 } from "@/src/server-actions/Advisors/AdminAdvisors"
 import {
+  ADVISOR_REQUEST_STATUSES,
   AdminAdvisorRow,
   AdvisorFilter
 } from "@/src/types/Advisors/AdminAdvisors"
@@ -72,7 +76,11 @@ export function AdvisorsTable({ filter, search, page }: AdvisorsTableProps) {
         "LinkedIn URL",
         "Domain",
         "Active projects",
-        "Completed projects"
+        "Completed projects",
+        "Advisory requests",
+        ...ADVISOR_REQUEST_STATUSES.map(
+          (s) => `${ADVISOR_REQUEST_STATUS_META[s].label} requests`
+        )
       ],
       res.data.map((a) => [
         a.name,
@@ -80,7 +88,9 @@ export function AdvisorsTable({ filter, search, page }: AdvisorsTableProps) {
         a.linkedinUrl ?? "",
         a.domains.join("; "),
         a.activeProjects,
-        a.completedProjects
+        a.completedProjects,
+        a.requestCounts.total,
+        ...ADVISOR_REQUEST_STATUSES.map((s) => a.requestCounts[s])
       ])
     )
   }
@@ -176,11 +186,38 @@ export function AdvisorsTable({ filter, search, page }: AdvisorsTableProps) {
                 <TableCell className="px-4 py-3 text-right tabular-nums">
                   {a.completedProjects}
                 </TableCell>
+                <TableCell className="px-4 py-3 text-xs text-right">
+                  <AdvisorRequestCountsCell
+                    advisorId={a.id}
+                    counts={a.requestCounts}
+                  />
+                </TableCell>
               </TableRow>
             ))}
         </TableBody>
       </Table>
       {!loading && !error && <TableFooter pagination={pagination} />}
     </Card>
+  )
+}
+
+/** "View all (N)" link to the advisor's requests page; per-status counts live on that page's tabs. */
+function AdvisorRequestCountsCell({
+  advisorId,
+  counts
+}: {
+  advisorId: string
+  counts: AdminAdvisorRow["requestCounts"]
+}) {
+  if (counts.total === 0)
+    return <span className="text-muted-foreground">No requests</span>
+
+  return (
+    <Link
+      href={ADVISOR_ROUTES.requests(advisorId)}
+      className={`${DRILLDOWN_LINK_CLASS} whitespace-nowrap`}
+    >
+      View all ({counts.total.toLocaleString()})
+    </Link>
   )
 }
