@@ -10,7 +10,10 @@ import {
   GetFypProjectDetailAction
 } from "@/src/server-actions/Fyp/Fyp"
 import { GetSessionDetailsAction } from "@/src/server-actions/Mentor/MentorActions"
-import { GetAdminFypProjectTitleAction } from "@/src/server-actions/Advisors/AdminAdvisors"
+import {
+  GetAdminAdvisorNameAction,
+  GetAdminFypProjectTitleAction
+} from "@/src/server-actions/Advisors/AdminAdvisors"
 
 /**
  * Defines the structure for a single breadcrumb configuration item.
@@ -395,6 +398,18 @@ export const breadcrumbConfig: BreadcrumbConfigItem[] = [
                     dynamicLabelFetcher: async (spaceId: string) =>
                       (await GetAdminFypProjectTitleAction(spaceId)) ??
                       "Project details"
+                  }
+                ]
+              },
+              {
+                path: "/requests",
+                label: "Advisory Requests",
+                clickable: false,
+                children: [
+                  {
+                    path: "/[advisorId]",
+                    dynamicLabelFetcher: async (advisorId: string) =>
+                      (await GetAdminAdvisorNameAction(advisorId)) ?? "Advisor"
                   }
                 ]
               }
