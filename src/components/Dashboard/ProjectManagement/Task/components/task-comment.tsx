@@ -254,6 +254,7 @@ export function TaskComment({
       setComments((prevComments) =>
         prevComments.filter((comment) => comment.id !== commentId)
       )
+      setTotalCount((prev) => Math.max(0, prev - 1))
 
       toast({
         title: "Comment deleted successfully",
