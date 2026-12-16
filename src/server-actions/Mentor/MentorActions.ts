@@ -1082,9 +1082,7 @@ export const SubmitMentorshipFeedbackAction = CreateServerAction(
                 recommender_id: authUser.unique_id,
                 receiver_id: receiverId,
                 rating,
-                content:
-                  comment?.trim() ||
-                  "Recommended based on mentorship session feedback.",
+                content: comment?.trim() || "",
                 type: "mentorship"
               } as SelectRecommendation)
             )
