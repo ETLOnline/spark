@@ -30,6 +30,43 @@ import { usePathname } from "next/navigation"
 import { useSidebar } from "@/src/components/ui/sidebar"
 import { Button } from "@/src/components/ui/button"
 
+// Whether a top-level item's own route rule matches the current path.
+function matchesItem(item: NavItem, pathName: string): boolean {
+  if (item.url === "#") return false
+  // "/" and "/admin" are prefixes of every other route in their section, so
+  // prefix-matching would make them always-active: they need an exact match.
+  if (item.url === "/" || item.url === "/admin") return pathName === item.url
+  return (
+    pathName === item.url ||
+    pathName.startsWith(item.url + "/") ||
+    pathName.startsWith(item.url + "?") ||
+    (item.extraActivePaths?.some((p) =>
+      // "/x" matches only /x; "/x/*" matches /x and everything under it
+      p.endsWith("/*")
+        ? pathName === p.slice(0, -2) || pathName.startsWith(p.slice(0, -1))
+        : pathName === p
+    ) ??
+      false)
+  )
+}
+
+// An item is active when it matches, unless a more specific sibling (one whose
+// url sits under this item's url, e.g. /profile/availability under /profile)
+// also matches: then only that sibling is highlighted.
+function isItemActive(
+  item: NavItem,
+  siblings: NavItem[],
+  pathName: string
+): boolean {
+  if (!matchesItem(item, pathName)) return false
+  return !siblings.some(
+    (other) =>
+      other !== item &&
+      other.url.startsWith(item.url + "/") &&
+      matchesItem(other, pathName)
+  )
+}
+
 export default function NavMain({
   label,
   items
@@ -75,26 +112,7 @@ export default function NavMain({
       <SidebarMenu>
         {items && items.length
           ? items.map((item) => {
-              const isActive =
-                item.url === "#"
-                  ? false
-                  : item.url === "/" || item.url === "/admin"
-                    ? // These are prefixes of every other route in their
-                      // section ("/" of the whole site, "/admin" of every
-                      // admin page) — prefix-matching below would make them
-                      // always-active, so they need an exact match instead.
-                      pathName === item.url
-                    : pathName === item.url ||
-                      pathName.startsWith(item.url + "/") ||
-                      pathName.startsWith(item.url + "?") ||
-                      (item.extraActivePaths?.some((p) =>
-                        // "/x" matches only /x; "/x/*" matches /x and everything under it
-                        p.endsWith("/*")
-                          ? pathName === p.slice(0, -2) ||
-                            pathName.startsWith(p.slice(0, -1))
-                          : pathName === p
-                      ) ??
-                        false)
+              const isActive = isItemActive(item, items, pathName)
               const itemKey = item.url + item.title
               const isOpen = openItems.has(itemKey)
 

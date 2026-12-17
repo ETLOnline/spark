@@ -6,7 +6,7 @@ import { SignedIn, SignedOut, UserButton } from "@clerk/nextjs"
 import ModeToggle from "../ThemeProvider/ThemeToggle"
 import { motion } from "framer-motion"
 import Image from "next/image"
-import { LogIn, Logs, Sparkles } from "lucide-react"
+import { LayoutDashboard, LogIn, Logs, Sparkles } from "lucide-react"
 import Link from "next/link"
 import {
   Sheet,
@@ -101,7 +101,19 @@ function Header() {
                   <ModeToggle />
                 </div>
                 <SignedIn>
-                  <UserButton userProfileUrl="/profile" />
+                  <LinkAsButton href="/profile" variant={"outline"}>
+                    <span className="hidden sm:inline">Profile Dashboard</span>
+                    <LayoutDashboard className="w-4 h-4" />
+                  </LinkAsButton>
+                  <UserButton
+                    appearance={{
+                      elements: {
+                        userButtonPopoverActionButton__manageAccount: {
+                          display: "none"
+                        }
+                      }
+                    }}
+                  />
                 </SignedIn>
                 <SignedOut>
                   <LinkAsButton href="/sign-in" variant={"outline"}>
