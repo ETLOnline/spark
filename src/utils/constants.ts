@@ -410,6 +410,9 @@ export const SESSION_REQUEST_TOPIC_MAX_LENGTH = 100
 /** Max length for a session request's Description field. */
 export const SESSION_REQUEST_DESCRIPTION_MAX_LENGTH = 500
 
+/** Group-session mentees shown in My Engagements before "Show all" is needed. */
+export const PARTICIPANTS_PREVIEW_LIMIT = 10
+
 /** Max length for an advisor's rejection reason on an FYP advisor request. */
 export const ADVISOR_REJECTION_REASON_MAX_LENGTH = 1000
 
