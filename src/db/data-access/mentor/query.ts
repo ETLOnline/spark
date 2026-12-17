@@ -18,6 +18,7 @@ import {
   SQLWrapper
 } from "drizzle-orm"
 import { alias } from "drizzle-orm/pg-core"
+import moment from "moment-timezone"
 import { db } from "../.."
 import { recurrencesOverlap, toMins } from "@/src/utils/time"
 import {
@@ -37,6 +38,7 @@ import { getRoleIdsWithPermission } from "../permissions/query"
 import {
   MentorListFilters,
   RawAvailabilitySlotRow,
+  RawEngagedMenteeRow,
   RawMentorListRow,
   RawSessionListRow,
   SessionListFilters,
@@ -1208,27 +1210,53 @@ const buildSessionCompletedCondition = (): SQL =>
     sessionMenteeFeedbackSubmittedFragment
   ) as SQL
 
-const sessionStatusCaseFragment = sql<SessionListStatusFilter>`
+/**
+ * The session's end (anchor session_date + end_time) is in the past. Times are
+ * stored as naive local strings, so "now" is the app server's local time —
+ * same comparison deriveEngagementStatus (profile/engagements/types.ts) makes
+ * client-side for its "overdue" engagement status. Built per call so "now"
+ * isn't frozen at module load.
+ */
+const sessionEndPassedFragment = (): SQL =>
+  sql`(${sessionRequestsTable.session_date} || ' ' || ${sessionRequestsTable.end_time})::timestamp < ${moment().format("YYYY-MM-DD HH:mm:ss")}::timestamp`
+
+/** Accepted, its end time has passed, but not yet completed (attendance /
+ * feedback still missing). Carved out of the "pending" residual bucket. */
+const buildSessionOverdueCondition = (): SQL =>
+  and(
+    eq(sessionRequestsTable.status, "accepted"),
+    sessionEndPassedFragment(),
+    not(buildSessionCompletedCondition())
+  ) as SQL
+
+const sessionStatusCaseFragment = () => sql<SessionListStatusFilter>`
   case
     when ${sessionRequestsTable.status} = 'rejected' then 'rejected'
+    when ${buildSessionCompletedCondition()} then 'completed'
     when ${sessionRequestsTable.status} = 'accepted'
-      and ${sessionAttendeeConfirmedFragment}
-      and ${sessionMentorFeedbackSubmittedFragment}
-      and ${sessionMenteeFeedbackSubmittedFragment}
-    then 'completed'
+      and ${sessionEndPassedFragment()}
+    then 'overdue'
     else 'pending'
   end
 `
 
-// "pending" is the residual bucket — mirrors the existing aggregate's
-// greatest(total - rejected - completed, 0) in reporting/mentorship/query.ts.
+// "pending" is the residual bucket (minus overdue). The snapshot aggregate's
+// greatest(total - rejected - completed, 0) in reporting/mentorship/query.ts
+// still counts overdue sessions inside its "pending" figure.
 const buildSessionListStatusCondition = (status?: SessionListStatusFilter) => {
   if (status === "completed") return buildSessionCompletedCondition()
   if (status === "rejected") return eq(sessionRequestsTable.status, "rejected")
+  if (status === "overdue") return buildSessionOverdueCondition()
   if (status === "pending")
     return and(
       ne(sessionRequestsTable.status, "rejected"),
-      not(buildSessionCompletedCondition())
+      not(buildSessionCompletedCondition()),
+      not(
+        and(
+          eq(sessionRequestsTable.status, "accepted"),
+          sessionEndPassedFragment()
+        ) as SQL
+      )
     )
   return undefined
 }
@@ -1315,7 +1343,7 @@ export async function GetSessionsList(
       end_time: sessionRequestsTable.end_time,
       session_type: sessionRequestsTable.session_type,
       topic: sessionRequestsTable.topic,
-      status: sessionStatusCaseFragment,
+      status: sessionStatusCaseFragment(),
       mentor_id: sessionRequestsTable.mentor_id,
       mentor_first_name: mentorUser.first_name,
       mentor_last_name: mentorUser.last_name,
@@ -1356,6 +1384,76 @@ export async function GetSessionsList(
     .offset(offset)
 
   return rows as unknown as RawSessionListRow[]
+}
+
+/**
+ * Unique users with at least one *completed* session (buildSessionCompletedCondition)
+ * as mentee — one row per mentee however many sessions they attended. Backs
+ * the admin "Total mentees" card + list; count comes from count(*) over().
+ */
+export async function GetEngagedMenteesList(
+  search?: string,
+  page: number = 1,
+  limit: number = 10
+): Promise<RawEngagedMenteeRow[]> {
+  const offset = (page - 1) * limit
+  const menteeUser = alias(usersTable, "mentee_user")
+
+  const q = search?.trim() ? `%${search.trim()}%` : undefined
+  const searchCondition = q
+    ? or(
+        ilike(menteeUser.first_name, q),
+        ilike(menteeUser.last_name, q),
+        ilike(
+          sql`trim(${menteeUser.first_name}) || ' ' || trim(${menteeUser.last_name})`,
+          q
+        ),
+        ilike(menteeUser.email, q)
+      )
+    : undefined
+
+  const rows = await db
+    .select({
+      user_id: menteeUser.unique_id,
+      first_name: menteeUser.first_name,
+      last_name: menteeUser.last_name,
+      email: menteeUser.email,
+      profile_url: menteeUser.profile_url,
+      // profile.user_id isn't unique — read one row instead of joining, so a
+      // duplicate profile row can't inflate the session counts below.
+      institute: sql<string | null>`(
+        select ${profileTable.institute} from ${profileTable}
+        where ${profileTable.user_id} = ${menteeUser.unique_id}
+        limit 1
+      )`,
+      degree: sql<string | null>`(
+        select ${profileTable.degree} from ${profileTable}
+        where ${profileTable.user_id} = ${menteeUser.unique_id}
+        limit 1
+      )`,
+      completed_sessions: sql<number>`count(${sessionRequestsTable.id})`,
+      mentors_count: sql<number>`count(distinct ${sessionRequestsTable.mentor_id})`,
+      last_session_date: sql<
+        string | null
+      >`max(${sessionRequestsTable.session_date})`,
+      total_count: sql<number>`count(*) over()`
+    })
+    .from(sessionRequestsTable)
+    .innerJoin(
+      menteeUser,
+      eq(menteeUser.unique_id, sessionRequestsTable.mentee_id)
+    )
+    .where(and(buildSessionCompletedCondition(), searchCondition) as SQL)
+    .groupBy(menteeUser.unique_id)
+    .orderBy(
+      desc(sql`count(${sessionRequestsTable.id})`),
+      asc(menteeUser.first_name),
+      asc(menteeUser.last_name)
+    )
+    .limit(limit)
+    .offset(offset)
+
+  return rows as unknown as RawEngagedMenteeRow[]
 }
 
 export async function GetSessionById(sessionId: number) {
@@ -1416,6 +1514,10 @@ export async function GetSessionById(sessionId: number) {
   const mentorSubmittedFeedback = feedback.some(
     (f) => f.submitted_by === session.mentor_id
   )
+  const sessionEndPassed = moment(
+    `${session.session_date} ${session.end_time}`,
+    "YYYY-MM-DD HH:mm"
+  ).isBefore(moment())
   const status: SessionListStatusFilter =
     session.status === "rejected"
       ? "rejected"
@@ -1423,7 +1525,9 @@ export async function GetSessionById(sessionId: number) {
           mentorConfirmed &&
           mentorSubmittedFeedback
         ? "completed"
-        : "pending"
+        : session.status === "accepted" && sessionEndPassed
+          ? "overdue"
+          : "pending"
 
   return {
     session,

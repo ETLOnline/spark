@@ -39,18 +39,21 @@ const STATUS_TABS: { value: SessionListStatusFilter | "all"; label: string }[] =
     { value: "all", label: "All" },
     { value: "completed", label: "Completed" },
     { value: "pending", label: "Pending" },
+    { value: "overdue", label: "Overdue" },
     { value: "rejected", label: "Rejected" }
   ]
 
 const STATUS_BADGE_CLASS: Record<SessionListStatusFilter, string> = {
   completed: "bg-emerald-500/15 text-emerald-600",
   pending: "bg-blue-500/15 text-blue-600",
+  overdue: "bg-red-500/15 text-red-600",
   rejected: "bg-orange-400/15 text-orange-600"
 }
 
 const STATUS_LABEL: Record<SessionListStatusFilter, string> = {
   completed: "Completed",
   pending: "Pending",
+  overdue: "Overdue",
   rejected: "Rejected"
 }
 

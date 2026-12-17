@@ -24,12 +24,14 @@ import {
 const STATUS_BADGE_CLASS = {
   completed: "bg-emerald-500/15 text-emerald-600",
   pending: "bg-blue-500/15 text-blue-600",
+  overdue: "bg-red-500/15 text-red-600",
   rejected: "bg-orange-400/15 text-orange-600"
 } as const
 
 const STATUS_LABEL = {
   completed: "Completed",
   pending: "Pending",
+  overdue: "Overdue",
   rejected: "Rejected"
 } as const
 

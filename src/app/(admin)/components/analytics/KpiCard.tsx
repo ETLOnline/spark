@@ -22,6 +22,8 @@ export interface KpiItem {
   fullValue?: string
   /** Makes the card a link (drill-down) and shows an arrow affordance. */
   href?: string
+  /** Makes the card a button (e.g. opens a modal) with the same arrow affordance. Ignored when href is set. */
+  onClick?: () => void
   /** Highlights the card as the current selection (e.g. the open drill-down). */
   active?: boolean
 }
@@ -81,19 +83,21 @@ export function KpiCard({
             description,
             fullValue,
             href,
+            onClick,
             active
           },
           idx
         ) => {
+          const clickable = !!href || !!onClick
           const card = (
             <Card
-              key={href ? undefined : label}
+              key={clickable ? undefined : label}
               className={cn(
                 compact
                   ? "min-w-0 p-4 flex flex-col gap-2"
                   : "min-w-0 rounded-xl border bg-card p-4 sm:p-5 shadow-sm flex flex-col gap-1",
-                href &&
-                  "h-full transition-colors group-hover:border-primary group-focus-visible:ring-2 group-focus-visible:ring-primary",
+                clickable &&
+                  "h-full text-left transition-colors group-hover:border-primary group-focus-visible:ring-2 group-focus-visible:ring-primary",
                 active && "border-primary ring-1 ring-primary"
               )}
             >
@@ -151,7 +155,7 @@ export function KpiCard({
                   {sub}
                 </span>
               )}
-              {href && (
+              {clickable && (
                 <ArrowRight
                   aria-hidden="true"
                   className="w-4 h-4 self-end text-primary transition-transform group-hover:translate-x-0.5"
@@ -159,6 +163,19 @@ export function KpiCard({
               )}
             </Card>
           )
+
+          if (!href && onClick) {
+            return (
+              <button
+                key={label}
+                type="button"
+                onClick={onClick}
+                className="group min-w-0 rounded-xl focus-visible:outline-none"
+              >
+                {card}
+              </button>
+            )
+          }
 
           if (!href) return card
 

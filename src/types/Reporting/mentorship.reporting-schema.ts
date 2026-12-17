@@ -23,13 +23,21 @@ export const MentorshipReportSchema = z.object({
   availability: z.object({
     total_slots: z.number()
   }),
+  // Unique users with >=1 completed session as mentee (GetEngagedMenteesTotalRaw).
+  // Optional only because snapshots saved before it existed lack it.
+  mentees: z
+    .object({
+      total: z.number()
+    })
+    .optional(),
   sessions: z.object({
     total: z.number(),
-    // "completed" comes from profile.total_completed_sessions (same counter
-    // the public /mentors listing shows), not a session_requests.status
-    // value. "pending" is derived (total - rejected - completed), so this is
-    // an approximation, not an exact row-level breakdown.
+    // Row-level breakdown from GetMentorSessionTotalsRaw:
+    // total == pending + overdue + completed + rejected. "overdue" = accepted,
+    // past its end time, not completed. Optional only because snapshots saved
+    // before it existed lack it (reads aren't re-validated) — treat as 0.
     pending: z.number(),
+    overdue: z.number().optional(),
     completed: z.number(),
     rejected: z.number()
   }),

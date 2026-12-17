@@ -23,7 +23,11 @@ export interface MentorListItem {
   sessionsCompleted: number
 }
 
-export type SessionListStatusFilter = "completed" | "pending" | "rejected"
+export type SessionListStatusFilter =
+  | "completed"
+  | "pending"
+  | "overdue"
+  | "rejected"
 
 export interface SessionListFilters {
   status?: SessionListStatusFilter
@@ -49,6 +53,33 @@ export interface RawSessionListRow {
   mentor_rating: number | null
   mentee_rating: number | null
   total_count: number | string
+}
+
+export interface RawEngagedMenteeRow {
+  user_id: string
+  first_name: string
+  last_name: string
+  email: string
+  profile_url: string | null
+  institute: string | null
+  degree: string | null
+  completed_sessions: number | string
+  mentors_count: number | string
+  last_session_date: string | null
+  total_count: number | string
+}
+
+/** A user who has at least one completed mentorship session as mentee. */
+export interface EngagedMenteeItem {
+  id: string
+  name: string
+  email: string
+  avatarUrl: string | null
+  institute: string | null
+  degree: string | null
+  completedSessions: number
+  mentorsCount: number
+  lastSessionDate: string | null
 }
 
 export interface SessionPartyInfo {
