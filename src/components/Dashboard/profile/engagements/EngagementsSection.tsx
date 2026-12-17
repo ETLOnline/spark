@@ -36,7 +36,9 @@ function EngagementRow({ e }: { e: Engagement }) {
         {e.counterpart.initials}
       </div>
       <div className="flex-1 min-w-0">
-        <p className="text-sm font-medium truncate">{e.topic}</p>
+        <p className="text-sm font-medium line-clamp-2 break-words">
+          {e.topic}
+        </p>
         <p className="text-xs text-muted-foreground truncate">{dateLabel}</p>
       </div>
       <div className="flex items-center gap-2 shrink-0">
@@ -48,7 +50,31 @@ function EngagementRow({ e }: { e: Engagement }) {
 
 // ── Section ───────────────────────────────────────────────────────────────────
 
-export function EngagementsSection() {
+// Sort order for the active-only view: overdue first, then in-progress, then
+// upcoming. Completed/cancelled are filtered out before this runs.
+const ACTIVE_STATUS_ORDER: Record<string, number> = {
+  overdue: 0,
+  open: 1,
+  upcoming: 2
+}
+
+// Rows shown in the active-only (student) view. 3 leaves room to show both
+// overdue and at least one upcoming together.
+const ACTIVE_DISPLAY_LIMIT = 3
+
+interface EngagementsSectionProps {
+  /**
+   * When true (student profile), only overdue + in-progress + upcoming
+   * engagements are shown — completed/cancelled are excluded — ordered
+   * overdue first, then upcoming by soonest date. When false, the full list
+   * is shown in the server action's default order (unchanged for other roles).
+   */
+  activeOnly?: boolean
+}
+
+export function EngagementsSection({
+  activeOnly = false
+}: EngagementsSectionProps) {
   const [engagements, setEngagements] = useState<Engagement[]>([])
   const [total, setTotal] = useState(0)
   const [loading, , , fetchEngagements] = useServerAction(GetEngagementsAction)
@@ -61,12 +87,40 @@ export function EngagementsSection() {
           ...e,
           status: deriveEngagementStatus(e)
         }))
-        setTotal(data.length)
-        setEngagements(data.slice(0, 2))
+
+        if (!activeOnly) {
+          setTotal(data.length)
+          setEngagements(data.slice(0, 2))
+          return
+        }
+
+        const visible = data
+          .filter((e) => e.status !== "completed")
+          .sort((a, b) => {
+            const byStatus =
+              ACTIVE_STATUS_ORDER[a.status] - ACTIVE_STATUS_ORDER[b.status]
+            if (byStatus !== 0) return byStatus
+            // Upcoming: soonest first. Overdue/in-progress: most recent first.
+            return a.status === "upcoming"
+              ? a.sessionDate.localeCompare(b.sessionDate)
+              : b.sessionDate.localeCompare(a.sessionDate)
+          })
+
+        setTotal(visible.length)
+
+        // Overdue sorts first, so an overdue-heavy list would push every
+        // upcoming session out of a plain top-N slice. Guarantee at least one
+        // upcoming is shown when both kinds exist (e.g. 2 overdue + 1 upcoming).
+        let shown = visible.slice(0, ACTIVE_DISPLAY_LIMIT)
+        const firstUpcoming = visible.find((e) => e.status === "upcoming")
+        if (firstUpcoming && !shown.includes(firstUpcoming)) {
+          shown = [...shown.slice(0, ACTIVE_DISPLAY_LIMIT - 1), firstUpcoming]
+        }
+        setEngagements(shown)
       }
     }
     load()
-  }, [])
+  }, [activeOnly])
 
   if (loading) {
     return (
