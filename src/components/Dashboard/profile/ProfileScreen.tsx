@@ -73,7 +73,7 @@ import EditSocialLinksModal from "./user/SocialLinksModal"
 import EditMentorModal from "./EditMentorModal"
 import {
   GetAcceptedSessionRequestsForMentorAction,
-  GetMentorAvailabilityAction
+  GetMentorAvailabilitySlotsAction
 } from "@/src/server-actions/Mentor/MentorActions"
 import { toLocalDateStr } from "@/src/lib/utils"
 import Link from "next/link"
@@ -144,7 +144,7 @@ export default function ProfileScreen({
     }[]
   >([])
   const [, , , getMentorAvailability] = useServerAction(
-    GetMentorAvailabilityAction
+    GetMentorAvailabilitySlotsAction
   )
   const [activeSpaces, setActiveSpaces] = useState<SelectSpace[]>([])
   const [, , , getSpacesForUser] = useServerAction(GetSpacesForUserAction)
@@ -235,7 +235,14 @@ export default function ProfileScreen({
     const fetchSlots = async () => {
       const res = await getMentorAvailability(user.unique_id)
       if (res?.success && res.data) {
-        setMentorSlots(res.data.filter((s) => s.is_active))
+        setMentorSlots(
+          res.data.map((s) => ({
+            id: s.id,
+            date: s.repeat_start_date,
+            repeat_type: s.repeat_type,
+            repeat_end_date: s.repeat_end_date
+          }))
+        )
       }
     }
     fetchSlots()

@@ -164,9 +164,13 @@ export function EngagementListingScreen() {
     }
   }
 
+  // GetEngagementsAction bakes sessionDate/startTime/endTime into the
+  // viewer's zone server-side at fetch time (see buildEngagement) — unlike
+  // raw start_at/end_at, that conversion doesn't update on its own when the
+  // viewer's zone changes, so a zone change has to trigger a real reload.
   useEffect(() => {
     reload()
-  }, [])
+  }, [authUser?.profile?.timezone])
 
   useEffect(() => {
     if (selected?.status === "completed") {
