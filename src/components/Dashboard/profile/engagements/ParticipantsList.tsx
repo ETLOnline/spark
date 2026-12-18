@@ -3,6 +3,7 @@
 import { useState } from "react"
 import { ChevronDown, ChevronUp } from "lucide-react"
 import { Button } from "@/src/components/ui/button"
+import { Avatar, AvatarFallback, AvatarImage } from "@/src/components/ui/avatar"
 import { EngagementParticipant } from "./types"
 import { ParticipantEmail, ProfileNameLink } from "./ParticipantIdentity"
 import { PARTICIPANTS_PREVIEW_LIMIT } from "@/src/utils/constants"
@@ -29,9 +30,13 @@ export function ParticipantsList({
             key={`${a.id}-${i}`}
             className="flex items-center gap-3 px-3 py-2"
           >
-            <div className="h-8 w-8 rounded-full bg-foreground/5 flex items-center justify-center text-xs font-semibold shrink-0">
-              {a.initials}
-            </div>
+            {/* Profile photo, with initials as the fallback */}
+            <Avatar className="h-8 w-8 shrink-0">
+              <AvatarImage src={a.avatarUrl} alt={a.name} />
+              <AvatarFallback className="bg-foreground/5 text-xs font-semibold">
+                {a.initials}
+              </AvatarFallback>
+            </Avatar>
             <div className="min-w-0 flex-1">
               <ProfileNameLink
                 id={a.id}
