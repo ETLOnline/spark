@@ -1,6 +1,8 @@
 import { SQL, sql } from "drizzle-orm"
+import moment from "moment-timezone"
 import { db } from "../../.."
 import {
+  RawTotal,
   RawMentorTotalsRow,
   RawSessionsRow,
   RawMentorRankingRow
@@ -62,15 +64,34 @@ export async function GetMentorTotalsRaw(): Promise<RawMentorTotalsRow> {
  * counter) — two independent mechanisms computing the same thing is exactly
  * what let this KPI and the live list disagree before. Every other field
  * here now derives from the same single condition too, so
- * total == pending + completed + rejected exactly, by construction.
+ * total == pending + overdue + completed + rejected exactly, by construction.
+ *
+ * "Overdue" = accepted, not completed, and its end (session_date + end_time)
+ * has passed — same rule as buildSessionOverdueCondition in
+ * db/data-access/mentor/query.ts. Times are naive local strings, so "now" is
+ * the app server's local time, passed in rather than the DB's now(). Overdue
+ * sessions are excluded from "pending".
  */
 export async function GetMentorSessionTotalsRaw(): Promise<RawSessionsRow> {
+  const now = moment().format("YYYY-MM-DD HH:mm:ss")
   const rows = await db.execute(sql`
     select
       count(*) as total,
       count(*) filter (where sr.status = 'rejected') as rejected,
       count(*) filter (where sr.status != 'rejected' and completed.is_completed) as completed,
-      count(*) filter (where sr.status != 'rejected' and not completed.is_completed) as pending
+      count(*) filter (
+        where sr.status = 'accepted'
+          and not completed.is_completed
+          and (sr.session_date || ' ' || sr.end_time)::timestamp < ${now}::timestamp
+      ) as overdue,
+      count(*) filter (
+        where sr.status != 'rejected'
+          and not completed.is_completed
+          and not (
+            sr.status = 'accepted'
+            and (sr.session_date || ' ' || sr.end_time)::timestamp < ${now}::timestamp
+          )
+      ) as pending
     from session_requests sr
     cross join lateral (
       select
@@ -89,6 +110,32 @@ export async function GetMentorSessionTotalsRaw(): Promise<RawSessionsRow> {
     ) completed
   `)
   return rows[0] as unknown as RawSessionsRow
+}
+
+/**
+ * Engaged mentees: unique users with at least one completed session as mentee,
+ * each counted once. Same completed condition as GetMentorSessionTotalsRaw
+ * above, and same population as the live GetEngagedMenteesList
+ * (db/data-access/mentor/query.ts) behind the card's drill-down list.
+ */
+export async function GetEngagedMenteesTotalRaw(): Promise<RawTotal> {
+  const rows = await db.execute(sql`
+    select count(distinct sr.mentee_id) as total
+    from session_requests sr
+    where sr.status = 'accepted'
+      and (sr.attendee_confirmations ? sr.mentor_id)
+      and exists (
+        select 1 from mentorship_feedback mf
+        where mf.session_request_id = sr.id
+          and mf.submitted_by = sr.mentor_id
+      )
+      and exists (
+        select 1 from mentorship_feedback mf
+        where mf.session_request_id = sr.id
+          and mf.submitted_by = sr.mentee_id
+      )
+  `)
+  return rows[0] as unknown as RawTotal
 }
 
 /**

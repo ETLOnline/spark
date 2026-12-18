@@ -405,6 +405,9 @@ export const POST_MODERATION_FLAG_DEFINITIONS = {
 } as const
 
 /** Max length for a session request's Topic field. */
+// Page size for the mentorship analytics "Total mentees" list (modal + server action/query)
+export const ENGAGED_MENTEES_PAGE_LIMIT = 10
+
 export const SESSION_REQUEST_TOPIC_MAX_LENGTH = 100
 
 /** Max length for a session request's Description field. */
