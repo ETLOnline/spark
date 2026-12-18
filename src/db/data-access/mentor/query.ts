@@ -33,7 +33,7 @@ import {
   userTagsTable,
   usersTable
 } from "../../schema"
-import { permissions } from "@/src/utils/constants"
+import { ENGAGED_MENTEES_PAGE_LIMIT, permissions } from "@/src/utils/constants"
 import { getRoleIdsWithPermission } from "../permissions/query"
 import {
   MentorListFilters,
@@ -1217,8 +1217,13 @@ const buildSessionCompletedCondition = (): SQL =>
  * client-side for its "overdue" engagement status. Built per call so "now"
  * isn't frozen at module load.
  */
-const sessionEndPassedFragment = (): SQL =>
-  sql`(${sessionRequestsTable.session_date} || ' ' || ${sessionRequestsTable.end_time})::timestamp < ${moment().format("YYYY-MM-DD HH:mm:ss")}::timestamp`
+const sessionEndPassedFragment = (
+  cols: {
+    session_date: SQLWrapper
+    end_time: SQLWrapper
+  } = sessionRequestsTable
+): SQL =>
+  sql`(${cols.session_date} || ' ' || ${cols.end_time})::timestamp < ${moment().format("YYYY-MM-DD HH:mm:ss")}::timestamp`
 
 /** Accepted, its end time has passed, but not yet completed (attendance /
  * feedback still missing). Carved out of the "pending" residual bucket. */
@@ -1394,7 +1399,7 @@ export async function GetSessionsList(
 export async function GetEngagedMenteesList(
   search?: string,
   page: number = 1,
-  limit: number = 10
+  limit: number = ENGAGED_MENTEES_PAGE_LIMIT
 ): Promise<RawEngagedMenteeRow[]> {
   const offset = (page - 1) * limit
   const menteeUser = alias(usersTable, "mentee_user")
@@ -1463,7 +1468,14 @@ export async function GetSessionById(sessionId: number) {
       mentor: { with: { profile: true } },
       mentee: true,
       space: { with: { channel: true } }
-    }
+    },
+    // Same "end time passed" rule as the sessions list's overdue bucket.
+    // Relational queries alias the table, so pass the aliased columns.
+    extras: (fields) => ({
+      session_end_passed: sql<boolean>`${sessionEndPassedFragment(fields)}`.as(
+        "session_end_passed"
+      )
+    })
   })
   if (!session || !session.mentor || !session.mentee) return null
 
@@ -1514,10 +1526,6 @@ export async function GetSessionById(sessionId: number) {
   const mentorSubmittedFeedback = feedback.some(
     (f) => f.submitted_by === session.mentor_id
   )
-  const sessionEndPassed = moment(
-    `${session.session_date} ${session.end_time}`,
-    "YYYY-MM-DD HH:mm"
-  ).isBefore(moment())
   const status: SessionListStatusFilter =
     session.status === "rejected"
       ? "rejected"
@@ -1525,7 +1533,7 @@ export async function GetSessionById(sessionId: number) {
           mentorConfirmed &&
           mentorSubmittedFeedback
         ? "completed"
-        : session.status === "accepted" && sessionEndPassed
+        : session.status === "accepted" && session.session_end_passed
           ? "overdue"
           : "pending"
 

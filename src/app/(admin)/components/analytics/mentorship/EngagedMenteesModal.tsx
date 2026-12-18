@@ -21,9 +21,8 @@ import type { PaginationType } from "@/src/components/common/types/pagination.ty
 import { useServerAction } from "@/src/hooks/useServerAction"
 import { GetEngagedMenteesListAction } from "@/src/server-actions/Mentor/MentorActions"
 import type { EngagedMenteeItem } from "@/src/types/Mentorship/Mentorship"
+import { ENGAGED_MENTEES_PAGE_LIMIT } from "@/src/utils/constants"
 import { getInitials } from "../format"
-
-const LIMIT = 8
 
 interface EngagedMenteesModalProps {
   open: boolean
@@ -92,7 +91,12 @@ export function EngagedMenteesModal({
     pagination: PaginationType
   }>({
     mentees: [],
-    pagination: { total: 0, page: 1, limit: LIMIT, totalPages: 0 }
+    pagination: {
+      total: 0,
+      page: 1,
+      limit: ENGAGED_MENTEES_PAGE_LIMIT,
+      totalPages: 0
+    }
   })
   const [loading, , , fetchMentees] = useServerAction(
     GetEngagedMenteesListAction
@@ -101,7 +105,11 @@ export function EngagedMenteesModal({
   useEffect(() => {
     if (!open) return
     const load = async () => {
-      const result = await fetchMentees(searchTerm || undefined, page, LIMIT)
+      const result = await fetchMentees(
+        searchTerm || undefined,
+        page,
+        ENGAGED_MENTEES_PAGE_LIMIT
+      )
       if (!result?.success || !result.data) return
       setData(result.data)
     }

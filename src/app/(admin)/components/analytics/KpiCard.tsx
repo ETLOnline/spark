@@ -3,6 +3,7 @@
 import Link from "next/link"
 import { ArrowRight, Info, type LucideIcon } from "lucide-react"
 import { cn } from "@/src/lib/utils"
+import { Button } from "@/src/components/ui/button"
 import { Card } from "@/src/components/ui/card"
 import {
   Tooltip,
@@ -166,14 +167,16 @@ export function KpiCard({
 
           if (!href && onClick) {
             return (
-              <button
+              <Button
                 key={label}
                 type="button"
+                variant="ghost"
                 onClick={onClick}
-                className="group min-w-0 rounded-xl focus-visible:outline-none"
+                // Reset Button's sizing/hover so the Card supplies the look.
+                className="group block h-auto min-w-0 whitespace-normal rounded-xl p-0 text-left font-normal hover:bg-transparent focus-visible:ring-0"
               >
                 {card}
-              </button>
+              </Button>
             )
           }
 

@@ -73,6 +73,7 @@ import { updateUserProfile } from "@/src/db/data-access/profile/query"
 import { GetUserRewardBalance } from "@/src/db/data-access/reward/query"
 import { AddRecommendationAction } from "@/src/server-actions/Recommendation/recommendation"
 import {
+  ENGAGED_MENTEES_PAGE_LIMIT,
   EXPORT_ALL_LIMIT,
   MENTORSHIP_RP_THRESHOLD_ENABLED,
   REPUTATION_POINTS_REWARD_ID,
@@ -1524,7 +1525,11 @@ export const GetSessionDetailsAction = CreateServerAction(
  * live, not from the report snapshot. */
 export const GetEngagedMenteesListAction = CreateServerAction(
   true,
-  async (search?: string, page: number = 1, limit: number = 10) => {
+  async (
+    search?: string,
+    page: number = 1,
+    limit: number = ENGAGED_MENTEES_PAGE_LIMIT
+  ) => {
     try {
       await getSuperAdmin()
       const rows = await GetEngagedMenteesList(search, page, limit)
