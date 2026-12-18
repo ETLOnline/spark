@@ -25,6 +25,11 @@ import AcceptSessionRequestDialog from "./AcceptSessionRequestDialog"
 import SuggestNewSlotDialog from "./SuggestNewSlotDialog"
 import PaginationComponent from "@/src/components/common/Pagination"
 import type { PaginationType } from "@/src/components/common/types/pagination.type"
+import Link from "next/link"
+import {
+  ParticipantEmail,
+  ProfileNameLink
+} from "./engagements/ParticipantIdentity"
 
 const REQUESTS_PAGE_SIZE = 10
 
@@ -32,6 +37,7 @@ interface MenteeInfo {
   unique_id: string
   first_name: string
   last_name: string
+  email: string
   profile_url: string | null
   profile: {
     bio: string | null
@@ -212,16 +218,22 @@ export function SessionRequestsScreen({ mentorId }: Props) {
               className="text-left rounded-lg border border-foreground/8 p-4"
             >
               <div className="flex items-start gap-3">
-                <Avatar className="h-10 w-10 shrink-0">
-                  <AvatarImage src={request.mentee.profile_url || ""} />
-                  <AvatarFallback>{request.mentee.first_name}</AvatarFallback>
-                </Avatar>
+                <Link
+                  href={`/profile/${request.mentee.unique_id}`}
+                  className="shrink-0"
+                >
+                  <Avatar className="h-10 w-10">
+                    <AvatarImage src={request.mentee.profile_url || ""} />
+                    <AvatarFallback>{request.mentee.first_name}</AvatarFallback>
+                  </Avatar>
+                </Link>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between gap-2">
                     <p className="font-medium truncate flex items-center gap-1">
-                      <span className="truncate">
-                        {request.mentee.first_name} {request.mentee.last_name}
-                      </span>
+                      <ProfileNameLink
+                        id={request.mentee.unique_id}
+                        name={`${request.mentee.first_name} ${request.mentee.last_name}`}
+                      />
                       {request.mentee.profile?.verified && (
                         <VerifiedBadge size={14} />
                       )}
@@ -235,6 +247,7 @@ export function SessionRequestsScreen({ mentorId }: Props) {
                       {request.session_type === "group" ? "Group" : "1-on-1"}
                     </span>
                   </div>
+                  <ParticipantEmail email={request.mentee.email} />
                   <p className="text-sm text-muted-foreground truncate mt-0.5">
                     {request.topic}
                   </p>
