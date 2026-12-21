@@ -282,26 +282,21 @@ export const sessionGroupsSql = (where?: SQL) => sql`(
 )`
 
 /**
- * Live count, same condition as buildSessionCompletedCondition below and
- * GetMentorSessionTotalsRaw/GetMentorRankingRaw (reporting/mentorship/query.ts)
- * — not profile.total_completed_sessions, a separately-maintained counter
- * that can drift from what actually satisfies this condition.
+ * Live count of a mentor's completed sessions, per session group (see
+ * sessionGroupsSql): a group session (one session_requests row per mentee)
+ * counts once, and is completed only when the mentor confirmed, the mentor
+ * gave feedback and EVERY mentee gave feedback. Same rule and counting as the
+ * admin Sessions list, GetMentorSessionTotalsRaw and GetMentorRankingRaw
+ * (reporting/mentorship/query.ts), so the Mentors list, Find a Mentor, the
+ * KPI and the leaderboard always agree. Not profile.total_completed_sessions,
+ * a separately-maintained counter that can drift from this condition.
  */
 const completedSessionsCountFragment = (
   mentorIdColumn: SQLWrapper
 ) => sql<number>`(
-  select count(*) from session_requests csr
-  where csr.mentor_id = ${mentorIdColumn}
-    and csr.status = 'accepted'
-    and (csr.attendee_confirmations ? csr.mentor_id)
-    and exists (
-      select 1 from mentorship_feedback mf
-      where mf.session_request_id = csr.id and mf.submitted_by = csr.mentor_id
-    )
-    and exists (
-      select 1 from mentorship_feedback mf
-      where mf.session_request_id = csr.id and mf.submitted_by = csr.mentee_id
-    )
+  select count(*)
+  from ${sessionGroupsSql(sql`sr.mentor_id = ${mentorIdColumn}`)} g
+  where not g.is_rejected and g.is_completed
 )`
 
 export async function GetMentors(filters?: GetMentorFilters) {
