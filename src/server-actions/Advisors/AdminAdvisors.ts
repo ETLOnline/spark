@@ -2,15 +2,23 @@
 
 import { CreateServerAction } from ".."
 import { AuthUserAction } from "../User/AuthUserAction"
-import { FormatUserName, isSuperAdmin } from "@/src/utils/helpers"
 import {
+  FormatUserName,
+  getSpaceBasePath,
+  isSuperAdmin
+} from "@/src/utils/helpers"
+import {
+  GetAdminAdvisorName,
+  GetAdminAdvisorRequests,
   GetAdminAdvisorsList,
+  GetAdvisorRequestCounts,
   GetAdminCompletedFypProjects,
   GetAdminFypFeedback,
   GetAdminFypMilestones,
   GetAdminFypProject
 } from "@/src/db/data-access/advisors/query"
 import {
+  AdminAdvisorRequestsPage,
   AdminAdvisorRow,
   AdminClosureRating,
   AdminCompletedProjectRow,
@@ -19,8 +27,12 @@ import {
   AdvisorFilter,
   PaginatedResult
 } from "@/src/types/Advisors/AdminAdvisors"
+import { GetAdvisorRequestById } from "@/src/db/data-access/advisor-requests/query"
 import { MilestoneStatus } from "@/src/types/Milestone/Milestone"
-import { isAdvisorFilter } from "@/src/utils/adminAdvisors"
+import {
+  isAdvisorFilter,
+  isAdvisorRequestStatus
+} from "@/src/utils/adminAdvisors"
 import { EXPORT_ALL_LIMIT } from "@/src/utils/constants"
 
 // Read-only data behind the advisor KPI cards on /admin/analytics/advisors.
@@ -95,7 +107,8 @@ export const GetAdminAdvisorsListAction = CreateServerAction(
             linkedinUrl: r.linkedinUrl,
             domains: r.domains,
             activeProjects: Number(r.activeProjects),
-            completedProjects: Number(r.completedProjects)
+            completedProjects: Number(r.completedProjects),
+            requestCounts: r.requestCounts
           })),
           pagination
         }
@@ -137,7 +150,8 @@ export const GetAdminAdvisorsExportAction = CreateServerAction(
           linkedinUrl: r.linkedinUrl,
           domains: r.domains,
           activeProjects: Number(r.activeProjects),
-          completedProjects: Number(r.completedProjects)
+          completedProjects: Number(r.completedProjects),
+          requestCounts: r.requestCounts
         }))
       }
     } catch (error) {
@@ -145,6 +159,118 @@ export const GetAdminAdvisorsExportAction = CreateServerAction(
       return {
         success: false,
         error: errorMessage(error, "Failed to export advisors")
+      }
+    }
+  }
+)
+
+// ─── Advisory requests of one advisor (read-only) ────────────────────────────
+
+export const GetAdminAdvisorRequestsAction = CreateServerAction(
+  true,
+  async (input: {
+    advisorId: string
+    status?: string | null
+    page: number
+    limit?: number
+  }): Promise<ActionResult<AdminAdvisorRequestsPage>> => {
+    try {
+      await getSuperAdmin()
+      if (!input.advisorId) throw new Error("Advisor id is required")
+      const status = isAdvisorRequestStatus(input.status)
+        ? input.status
+        : undefined
+      const { page, limit } = normalizePaging(input.page, input.limit)
+
+      const [{ requests, pagination }, counts, advisor] = await Promise.all([
+        GetAdminAdvisorRequests({
+          advisorId: input.advisorId,
+          status,
+          page,
+          limit
+        }),
+        GetAdvisorRequestCounts([input.advisorId]),
+        GetAdminAdvisorName(input.advisorId)
+      ])
+
+      return {
+        success: true,
+        data: {
+          advisorName: advisor
+            ? fullName(advisor.first_name, advisor.last_name) || advisor.email
+            : null,
+          counts: counts.get(input.advisorId) ?? {
+            total: 0,
+            pending: 0,
+            accepted: 0,
+            rejected: 0,
+            expired: 0
+          },
+          rows: requests.map((r) => ({
+            id: r.id,
+            studentName:
+              fullName(r.studentFirstName, r.studentLastName) ||
+              r.studentEmail ||
+              "Unknown student",
+            projectTitle: r.fypTitle,
+            domain: r.domain,
+            status: r.status,
+            submittedAt: toIso(r.createdAt),
+            communityName: r.communityName,
+            channelName: r.channelName,
+            spaceName: r.spaceName,
+            spaceHref: r.spaceSlug
+              ? getSpaceBasePath(r.channelSlug, r.spaceSlug)
+              : null
+          })),
+          pagination
+        }
+      }
+    } catch (error) {
+      console.error("Error in GetAdminAdvisorRequestsAction:", error)
+      return {
+        success: false,
+        error: errorMessage(error, "Failed to fetch advisory requests")
+      }
+    }
+  }
+)
+
+/** The advisor's display name (breadcrumbs), or null when it can't be loaded. */
+export const GetAdminAdvisorNameAction = CreateServerAction(
+  true,
+  async (advisorId: string): Promise<string | null> => {
+    try {
+      await getSuperAdmin()
+      const advisor = await GetAdminAdvisorName(advisorId)
+      return advisor
+        ? fullName(advisor.first_name, advisor.last_name) || advisor.email
+        : null
+    } catch (error) {
+      console.error("Error in GetAdminAdvisorNameAction:", error)
+      return null
+    }
+  }
+)
+
+/**
+ * Full request (same shape the advisor's own request details dialog uses),
+ * only when it is routed to the given advisor. Read-only.
+ */
+export const GetAdminAdvisorRequestDetailsAction = CreateServerAction(
+  true,
+  async (input: { requestId: string; advisorId: string }) => {
+    try {
+      await getSuperAdmin()
+      const request = await GetAdvisorRequestById(input.requestId)
+      if (!request || !(request.advisor_ids ?? []).includes(input.advisorId))
+        return { success: false as const, error: "Request not found." }
+      return { success: true as const, data: request }
+    } catch (error) {
+      console.error("Error in GetAdminAdvisorRequestDetailsAction:", error)
+      return {
+        success: false as const,
+        error: errorMessage(error, "Failed to fetch request details")
       }
     }
   }

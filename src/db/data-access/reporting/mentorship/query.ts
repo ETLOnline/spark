@@ -1,6 +1,7 @@
 import { SQL, sql } from "drizzle-orm"
 import { db } from "../../.."
 import {
+  RawTotal,
   RawMentorTotalsRow,
   RawSessionsRow,
   RawMentorRankingRow
@@ -89,6 +90,32 @@ export async function GetMentorSessionTotalsRaw(): Promise<RawSessionsRow> {
     ) completed
   `)
   return rows[0] as unknown as RawSessionsRow
+}
+
+/**
+ * Engaged mentees: unique users with at least one completed session as mentee,
+ * each counted once. Same completed condition as GetMentorSessionTotalsRaw
+ * above, and same population as the live GetEngagedMenteesList
+ * (db/data-access/mentor/query.ts) behind the card's drill-down list.
+ */
+export async function GetEngagedMenteesTotalRaw(): Promise<RawTotal> {
+  const rows = await db.execute(sql`
+    select count(distinct sr.mentee_id) as total
+    from session_requests sr
+    where sr.status = 'accepted'
+      and (sr.attendee_confirmations ? sr.mentor_id)
+      and exists (
+        select 1 from mentorship_feedback mf
+        where mf.session_request_id = sr.id
+          and mf.submitted_by = sr.mentor_id
+      )
+      and exists (
+        select 1 from mentorship_feedback mf
+        where mf.session_request_id = sr.id
+          and mf.submitted_by = sr.mentee_id
+      )
+  `)
+  return rows[0] as unknown as RawTotal
 }
 
 /**

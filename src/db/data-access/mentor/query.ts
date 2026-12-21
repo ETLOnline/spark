@@ -34,11 +34,13 @@ import {
   userTagsTable,
   usersTable
 } from "../../schema"
+import { ENGAGED_MENTEES_PAGE_LIMIT } from "@/src/utils/constants"
 import { DEFAULT_TIMEZONE, permissions } from "@/src/utils/constants"
 import { getRoleIdsWithPermission } from "../permissions/query"
 import {
   MentorListFilters,
   RawAvailabilitySlotRow,
+  RawEngagedMenteeRow,
   RawMentorListRow,
   RawSessionListRow,
   SessionListFilters,
@@ -1528,6 +1530,76 @@ export async function GetSessionsList(
     .offset(offset)
 
   return rows as unknown as RawSessionListRow[]
+}
+
+/**
+ * Unique users with at least one *completed* session (buildSessionCompletedCondition)
+ * as mentee — one row per mentee however many sessions they attended. Backs
+ * the admin "Total mentees" card + list; count comes from count(*) over().
+ */
+export async function GetEngagedMenteesList(
+  search?: string,
+  page: number = 1,
+  limit: number = ENGAGED_MENTEES_PAGE_LIMIT
+): Promise<RawEngagedMenteeRow[]> {
+  const offset = (page - 1) * limit
+  const menteeUser = alias(usersTable, "mentee_user")
+
+  const q = search?.trim() ? `%${search.trim()}%` : undefined
+  const searchCondition = q
+    ? or(
+        ilike(menteeUser.first_name, q),
+        ilike(menteeUser.last_name, q),
+        ilike(
+          sql`trim(${menteeUser.first_name}) || ' ' || trim(${menteeUser.last_name})`,
+          q
+        ),
+        ilike(menteeUser.email, q)
+      )
+    : undefined
+
+  const rows = await db
+    .select({
+      user_id: menteeUser.unique_id,
+      first_name: menteeUser.first_name,
+      last_name: menteeUser.last_name,
+      email: menteeUser.email,
+      profile_url: menteeUser.profile_url,
+      // profile.user_id isn't unique — read one row instead of joining, so a
+      // duplicate profile row can't inflate the session counts below.
+      institute: sql<string | null>`(
+        select ${profileTable.institute} from ${profileTable}
+        where ${profileTable.user_id} = ${menteeUser.unique_id}
+        limit 1
+      )`,
+      degree: sql<string | null>`(
+        select ${profileTable.degree} from ${profileTable}
+        where ${profileTable.user_id} = ${menteeUser.unique_id}
+        limit 1
+      )`,
+      completed_sessions: sql<number>`count(${sessionRequestsTable.id})`,
+      mentors_count: sql<number>`count(distinct ${sessionRequestsTable.mentor_id})`,
+      last_session_date: sql<
+        string | null
+      >`max(${sessionRequestsTable.session_date})`,
+      total_count: sql<number>`count(*) over()`
+    })
+    .from(sessionRequestsTable)
+    .innerJoin(
+      menteeUser,
+      eq(menteeUser.unique_id, sessionRequestsTable.mentee_id)
+    )
+    .where(and(buildSessionCompletedCondition(), searchCondition) as SQL)
+    .groupBy(menteeUser.unique_id)
+    .orderBy(
+      desc(sql`count(${sessionRequestsTable.id})`),
+      asc(menteeUser.first_name),
+      asc(menteeUser.last_name)
+    )
+    .limit(limit)
+    .offset(offset)
+
+  return rows as unknown as RawEngagedMenteeRow[]
 }
 
 export async function GetSessionById(sessionId: number) {

@@ -20,6 +20,7 @@ interface Props {
   interests: SimpleTag[]
   isMentor?: boolean
   hasAvailability?: boolean
+  hideWhenComplete?: boolean
   /** Called after a successful save so the parent can refresh its own state. */
   onProfileUpdated?: (payload: { profile?: Partial<SelectProfile> }) => void
 }
@@ -31,6 +32,7 @@ export default function ProfileCompletionCard({
   interests: initialInterests,
   isMentor,
   hasAvailability,
+  hideWhenComplete,
   onProfileUpdated
 }: Props) {
   const [isOpen, setIsOpen] = useState(false)
@@ -71,8 +73,11 @@ export default function ProfileCompletionCard({
   }
 
   // Once complete, keep the card visible but collapse it down to just the
-  // title, description, percentage, and progress bar (no checklist/button).
+  // title, description, percentage, and progress bar (no checklist/button) —
+  // unless the caller opts to hide it entirely at 100%.
   const isComplete = percentage >= 100
+
+  if (hideWhenComplete && isComplete) return null
 
   return (
     <>
