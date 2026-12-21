@@ -14,7 +14,8 @@ export function ProfileNameLink({
   name: string
   className?: string
 }) {
-  if (!id) return <p className={cn("truncate", className)}>{name}</p>
+  if (!id)
+    return <span className={cn("block truncate", className)}>{name}</span>
 
   return (
     <Link
@@ -40,7 +41,7 @@ export function ParticipantEmail({
   if (!email) return null
 
   return (
-    <p
+    <span
       className={cn(
         "flex items-center gap-1 text-xs text-muted-foreground min-w-0",
         className
@@ -48,6 +49,6 @@ export function ParticipantEmail({
     >
       <Mail className="h-3 w-3 shrink-0" />
       <span className="truncate">{email}</span>
-    </p>
+    </span>
   )
 }
