@@ -24,7 +24,13 @@ export const SendTaskNotifications = async (
 
     const mentionedUsers = extractMentionsFromMessage(formatComment)
 
-    const taskComments = await getTaskCommentsByTaskId(task.id)
+    // getTaskCommentsByTaskId now throws on failure; keep notifications
+    // resilient here by falling back to an empty list rather than aborting
+    // the whole send over a transient comment-read error.
+    const taskComments = await getTaskCommentsByTaskId(task.id).catch(() => ({
+      comments: [],
+      totalCount: 0
+    }))
 
     const commentAuthors = taskComments.comments.map((c) => c.user_id) || []
     const commentMentionedUsers =
