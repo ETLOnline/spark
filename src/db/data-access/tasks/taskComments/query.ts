@@ -36,18 +36,22 @@ export async function getTaskCommentsByTaskId(
       offset
     })
 
-    // 2. Count total comments
+    // 2. Count total comments — cast so count(*) comes back as a number, not
+    // a string (otherwise totalCount + 1 concatenates, e.g. "50" + 1 = "501").
     const totalCountResult = await db
-      .select({ count: sql<number>`count(*)` })
+      .select({ count: sql<number>`count(*)::int` })
       .from(taskCommentsTable)
       .where(eq(taskCommentsTable.task_id, taskId))
 
-    const totalCount = totalCountResult[0]?.count ?? 0
+    const totalCount = Number(totalCountResult[0]?.count ?? 0)
 
     return { comments, totalCount }
   } catch (error) {
+    // Don't swallow the failure into an empty list — the caller can't tell a
+    // genuinely empty task from a failed query. Let it propagate so the UI
+    // can show an error/retry instead of a misleading "No comments yet".
     console.error(`Error fetching comments for task ${taskId}:`, error)
-    return { comments: [], totalCount: 0 }
+    throw error
   }
 }
 export function getTaskCommentById(taskCommentId: number) {
