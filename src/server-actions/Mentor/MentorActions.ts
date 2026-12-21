@@ -30,6 +30,7 @@ import {
   GetSessionRequestsForMenteeAndMentor,
   GetSessionRequestsForMentorByStatus,
   GetSessionsList,
+  GetEngagedMenteesList,
   GetSharedSpacesForSessions,
   HasAcceptedOverlap,
   HasPendingSessionRequest,
@@ -50,6 +51,7 @@ import {
 import { SearchUserProfile } from "@/src/db/data-access/profile/query"
 import type {
   AvailabilitySlotItem,
+  EngagedMenteeItem,
   MentorAvailabilityGroup,
   MentorListFilters,
   MentorListItem,
@@ -77,6 +79,7 @@ import { updateUserProfile } from "@/src/db/data-access/profile/query"
 import { GetUserRewardBalance } from "@/src/db/data-access/reward/query"
 import { AddRecommendationAction } from "@/src/server-actions/Recommendation/recommendation"
 import {
+  ENGAGED_MENTEES_PAGE_LIMIT,
   DEFAULT_TIMEZONE,
   EXPORT_ALL_LIMIT,
   MENTORSHIP_RP_THRESHOLD_ENABLED,
@@ -1660,6 +1663,53 @@ export const GetSessionDetailsAction = CreateServerAction(
     } catch (error) {
       console.error("GetSessionDetailsAction error:", error)
       return { success: false, error: "Failed to fetch session details" }
+    }
+  }
+)
+
+/** Super Admin only — unique mentees with at least one completed session
+ * (see GetEngagedMenteesList). Backs the "Total mentees" card and its list;
+ * live, not from the report snapshot. */
+export const GetEngagedMenteesListAction = CreateServerAction(
+  true,
+  async (
+    search?: string,
+    page: number = 1,
+    limit: number = ENGAGED_MENTEES_PAGE_LIMIT
+  ) => {
+    try {
+      await getSuperAdmin()
+      const rows = await GetEngagedMenteesList(search, page, limit)
+
+      const mentees: EngagedMenteeItem[] = rows.map((row) => ({
+        id: row.user_id,
+        name: `${row.first_name} ${row.last_name}`.trim(),
+        email: row.email,
+        avatarUrl: row.profile_url,
+        institute: row.institute,
+        degree: row.degree,
+        completedSessions: Number(row.completed_sessions),
+        mentorsCount: Number(row.mentors_count),
+        lastSessionDate: row.last_session_date
+      }))
+
+      const total = rows.length > 0 ? Number(rows[0].total_count) : 0
+
+      return {
+        success: true,
+        data: {
+          mentees,
+          pagination: {
+            total,
+            page,
+            limit,
+            totalPages: Math.ceil(total / limit)
+          } satisfies PaginationType
+        }
+      }
+    } catch (error) {
+      console.error("GetEngagedMenteesListAction error:", error)
+      return { success: false, error: "Failed to fetch mentees" }
     }
   }
 )

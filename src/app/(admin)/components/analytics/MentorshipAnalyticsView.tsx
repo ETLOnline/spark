@@ -10,7 +10,8 @@ import {
   Download,
   GraduationCap,
   ShieldCheck,
-  UserCheck
+  UserCheck,
+  Users
 } from "lucide-react"
 import { useAtomValue } from "jotai"
 import {
@@ -26,6 +27,7 @@ import { downloadCsv } from "./csv"
 import { PieDonutChart } from "./PieDonutChart"
 import { KpiCard } from "./KpiCard"
 import { AvailabilitySlotsModal } from "./mentorship/AvailabilitySlotsModal"
+import { EngagedMenteesModal } from "./mentorship/EngagedMenteesModal"
 import {
   Card,
   CardContent,
@@ -47,6 +49,7 @@ const SESSION_STATUS_TO_FILTER: Record<string, string> = {
 
 export default function MentorshipAnalyticsView() {
   const [availabilityModalOpen, setAvailabilityModalOpen] = useState(false)
+  const [menteesModalOpen, setMenteesModalOpen] = useState(false)
   const snapshot = useAtomValue(adminAnalyticsStore.snapshot)
   const isLoading = useAtomValue(adminAnalyticsStore.LoadingSnapshot)
   const mentorship = snapshot?.mentorship ?? null
@@ -126,6 +129,16 @@ export default function MentorshipAnalyticsView() {
           sub: "Delivered by mentors, all time",
           icon: CalendarCheck,
           href: "/admin/analytics/mentorship/sessions?status=completed"
+        },
+        {
+          label: "Total mentees",
+          // Snapshots saved before this field existed don't have it.
+          value: mentorship.mentees
+            ? mentorship.mentees.total.toLocaleString()
+            : "—",
+          sub: "Students with a completed session",
+          icon: Users,
+          onClick: () => setMenteesModalOpen(true)
         }
       ]
     : []
@@ -159,7 +172,7 @@ export default function MentorshipAnalyticsView() {
         title="Mentorship analytics"
         description="Mentors, sessions, availability and feedback across the mentorship marketplace."
       >
-        {mentorship && <KpiCard columns={4} items={kpis} />}
+        {mentorship && <KpiCard items={kpis} />}
 
         {mentorship && (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 sm:gap-4 [&>*]:min-w-0">
@@ -449,6 +462,10 @@ export default function MentorshipAnalyticsView() {
       <AvailabilitySlotsModal
         open={availabilityModalOpen}
         onOpenChange={setAvailabilityModalOpen}
+      />
+      <EngagedMenteesModal
+        open={menteesModalOpen}
+        onOpenChange={setMenteesModalOpen}
       />
     </>
   )
