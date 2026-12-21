@@ -237,8 +237,9 @@ end`
  * One row per session group: `id` is the group's first session_requests row
  * (used for links), plus completion and ratings for the whole group.
  * `where` optionally filters the underlying rows (alias `sr`) before grouping.
- * Used by the admin Sessions table (GetSessionsList) and the Mentorship
- * sessions KPI / chart (GetMentorSessionTotalsRaw), so they always agree.
+ * Used by the admin Sessions table (GetSessionsList), the Mentorship
+ * sessions KPI / chart (GetMentorSessionTotalsRaw) and the Mentor
+ * Leaderboard (GetMentorRankingRaw), so they always agree.
  */
 export const sessionGroupsSql = (where?: SQL) => sql`(
   select

@@ -83,10 +83,12 @@ export async function GetMentorSessionTotalsRaw(): Promise<RawSessionsRow> {
  * session_requests.status — that column's real values are pending/accepted/
  * rejected/resubmitted/slot_suggested; 'completed' is never written there.
  * "Delivered" is computed live, same condition as GetMentorSessionTotalsRaw
- * (above) and the admin Completed Sessions list (buildSessionCompletedCondition
- * in db/data-access/mentor/query.ts): status=accepted AND mentor confirmed
- * attendance AND both mentor and mentee submitted feedback. Mentors with zero
- * completed sessions are excluded entirely, not just ranked last.
+ * (above) and the admin Sessions list (sessionGroupsSql in
+ * db/data-access/mentor/query.ts): status=accepted AND mentor confirmed
+ * attendance AND the mentor and EVERY mentee submitted feedback. Counted per
+ * session: a group session (one session_requests row per mentee) counts once
+ * in sessions_total / sessions_completed. Mentors with zero completed
+ * sessions are excluded entirely, not just ranked last.
  */
 export async function GetMentorRankingRaw(): Promise<RawMentorRankingRow[]> {
   const rows = await db.execute(sql`
@@ -100,24 +102,13 @@ export async function GetMentorRankingRaw(): Promise<RawMentorRankingRow[]> {
       coalesce(s.rejected, 0) as sessions_rejected,
       coalesce(f.total, 0) as feedback_total
     from users u
+    -- per session: a group session (one row per mentee) counts once
     left join lateral (
       select
         count(*) as total,
-        count(*) filter (where status = 'rejected') as rejected,
-        count(*) filter (
-          where status = 'accepted'
-            and (attendee_confirmations ? mentor_id)
-            and exists (
-              select 1 from mentorship_feedback mf
-              where mf.session_request_id = sr.id and mf.submitted_by = sr.mentor_id
-            )
-            and exists (
-              select 1 from mentorship_feedback mf
-              where mf.session_request_id = sr.id and mf.submitted_by = sr.mentee_id
-            )
-        ) as completed
-      from session_requests sr
-      where sr.mentor_id = u.unique_id
+        count(*) filter (where g.is_rejected) as rejected,
+        count(*) filter (where not g.is_rejected and g.is_completed) as completed
+      from ${sessionGroupsSql(sql`sr.mentor_id = u.unique_id`)} g
     ) s on true
     -- "addressed to" this mentor, per mentorship_feedback.recipient_id
     -- (null recipient_id = group-wide feedback, not attributable here).
