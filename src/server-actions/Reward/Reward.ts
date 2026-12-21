@@ -35,6 +35,7 @@ import { triggerPusherEvent } from "@/src/services/trigger"
 import { getFeatureFlagAction } from "../FeatureFlag/FeatureFlag"
 import { createAbsoluteUrl } from "@/src/utils/clientHelper"
 import { getProjectById } from "@/src/db/data-access/project-management/query"
+import { canAuthUserViewTrustEngineFor } from "@/src/utils/serverHelpers"
 
 export const AddRewardAction = CreateServerAction(
   true,
@@ -108,15 +109,17 @@ export const AddRewardAction = CreateServerAction(
 
       const ledgerEntry = await AddLedgerEntry(ledgerData as InsertPointLedger)
 
-      const existingBalanceResponse = await GetUserRewardBalanceAction(
+      // Read via the data-access layer directly (not GetUserRewardBalanceAction)
+      // so the Trust Engine visibility guard added to that action doesn't block
+      // awarding points to another user from this server-side flow.
+      const existingBalance = await GetUserRewardBalance(
         user_id,
         activityRule.reward_id
       )
 
       let userRewardBalance
 
-      if (existingBalanceResponse?.success && existingBalanceResponse.data) {
-        const existingBalance = existingBalanceResponse.data
+      if (existingBalance) {
         const newTotal =
           (existingBalance.current_balance || 0) + activityRule.base_points
         userRewardBalance = await UpdateUserRewardBalanceAction(
@@ -261,6 +264,11 @@ export const GetUserRewardBalanceAction = CreateServerAction(
   true,
   async (user_id: string, reward_id: number) => {
     try {
+      // SW-602: Trust Engine data — a student can't read another user's
+      // balance for a Faculty/Industry-Professional profile.
+      if (!(await canAuthUserViewTrustEngineFor(user_id))) {
+        return { success: false, error: "Unauthorised" }
+      }
       const balance = await GetUserRewardBalance(user_id, reward_id)
       return { success: true, data: balance }
     } catch (error) {
@@ -314,6 +322,10 @@ export const GetUSerRewardLevelAction = CreateServerAction(
   true,
   async (user_id: string) => {
     try {
+      // SW-602: Trust Engine data — same visibility guard as the balance.
+      if (!(await canAuthUserViewTrustEngineFor(user_id))) {
+        return { success: false, error: "Unauthorised" }
+      }
       const res = await GetUserRewardLevel(user_id)
       return { success: true, data: res }
     } catch (error) {
@@ -377,6 +389,10 @@ export const GetUserTransactionsAction = CreateServerAction(
   true,
   async (user_id: string, page: number = 1, pageSize: number = 10) => {
     try {
+      // SW-602: Trust Engine data — same visibility guard as the balance.
+      if (!(await canAuthUserViewTrustEngineFor(user_id))) {
+        return { success: false, error: "Unauthorised" }
+      }
       const result = await GetUserPointLedger(user_id, page, pageSize)
       return { success: true, data: result.data, total: result.total }
     } catch (error) {

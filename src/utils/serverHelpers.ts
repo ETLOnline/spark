@@ -12,6 +12,10 @@ import { getUserPermissionRows } from "../db/data-access/roles/query"
 import { PermissionChecker } from "../lib/PermissionCheker"
 import Handlebars from "handlebars"
 import { MailService } from "../services/mail/sendMail"
+import { SelectUser } from "../db/schema"
+import { SelectUserByUniqueId } from "../db/data-access/user/query"
+import { AuthUserAction } from "../server-actions/User/AuthUserAction"
+import { canViewTrustEngine, isSuperAdmin, userHasGlobalRole } from "./helpers"
 
 // Given a list of user ids, returns only those who hold the given
 // permission — either granted globally, or via a role scoped to the
@@ -45,6 +49,55 @@ export const filterUserIdsByPermission = async (
   }
 
   return allowedIds
+}
+
+// Does this user hold the mentorship.add_availibility permission — i.e. count
+// as a mentor / Industry Professional for the Trust Engine rule.
+const hasMentorshipPermission = async (userId: string): Promise<boolean> => {
+  const userPerms = buildUserPerms(await getUserPermissionRows(userId))
+  return new PermissionChecker("global", userPerms).canAccess(
+    "mentorship.add_availibility"
+  )
+}
+
+// Server-side evaluation of canViewTrustEngine (SW-602): resolves the role +
+// mentorship-permission inputs the pure rule needs, so the page and the data
+// server actions enforce the exact same restriction as the profile card.
+export const resolveCanViewTrustEngine = async (
+  viewer: SelectUser,
+  owner: SelectUser
+): Promise<boolean> => {
+  if (viewer.unique_id === owner.unique_id) return true
+  const [viewerIsMentor, ownerIsMentor] = await Promise.all([
+    hasMentorshipPermission(viewer.unique_id),
+    hasMentorshipPermission(owner.unique_id)
+  ])
+  return canViewTrustEngine(
+    {
+      uniqueId: viewer.unique_id,
+      isStudent: userHasGlobalRole(viewer, "Student"),
+      isSuperAdmin: await isSuperAdmin(viewer),
+      isMentor: viewerIsMentor
+    },
+    {
+      uniqueId: owner.unique_id,
+      isFaculty: userHasGlobalRole(owner, "Faculty"),
+      isMentor: ownerIsMentor
+    }
+  )
+}
+
+/** Convenience guard for server actions that only know the owner's user id:
+ * resolves the authenticated viewer and the owner, then applies the Trust
+ * Engine rule. Returns false for an unknown owner. */
+export const canAuthUserViewTrustEngineFor = async (
+  ownerUserId: string
+): Promise<boolean> => {
+  const viewer = await AuthUserAction()
+  if (viewer.unique_id === ownerUserId) return true
+  const owner = await SelectUserByUniqueId(ownerUserId)
+  if (!owner) return false
+  return resolveCanViewTrustEngine(viewer, owner as SelectUser)
 }
 
 async function sendEmailToRecipient({

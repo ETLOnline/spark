@@ -374,6 +374,47 @@ export const getUserRole = (
   }
 }
 
+/** True when the user carries `roleName` among the roles getUserRole
+ * surfaces for them (GLOBAL personas, or SYSTEM for a super admin). Thin
+ * wrapper so role checks read the same way everywhere. */
+export const userHasGlobalRole = (
+  user: SelectUser | null | undefined,
+  roleName: string
+): boolean => !!getUserRole(user)?.includes(roleName)
+
+export interface TrustEngineViewer {
+  uniqueId: string
+  isStudent: boolean
+  isSuperAdmin: boolean
+  /** Holds mentorship.add_availibility — the app's definition of a
+   * mentor/Industry Professional now that the standalone Mentor role is gone. */
+  isMentor: boolean
+}
+
+export interface TrustEngineProfileOwner {
+  uniqueId: string
+  isFaculty: boolean
+  isMentor: boolean
+}
+
+/**
+ * Trust Engine visibility rule (SW-602) — the single source of truth, used by
+ * the profile card, the /profile/[id]/trust-engine page, and the server
+ * actions that load Trust Engine data. A Student viewer may see the Trust
+ * Engine on their OWN profile and on other Students' profiles, but NOT on
+ * Faculty or Industry-Professional (mentorship-enabled) profiles. Mentors and
+ * Admins may see it on every profile.
+ */
+export function canViewTrustEngine(
+  viewer: TrustEngineViewer,
+  owner: TrustEngineProfileOwner
+): boolean {
+  if (viewer.uniqueId === owner.uniqueId) return true
+  if (viewer.isSuperAdmin || viewer.isMentor) return true
+  if (viewer.isStudent && (owner.isFaculty || owner.isMentor)) return false
+  return true
+}
+
 export function slugify(input: string): string {
   return input
     .toLowerCase()
