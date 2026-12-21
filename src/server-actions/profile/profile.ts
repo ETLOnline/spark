@@ -9,6 +9,62 @@ import {
 import { AddsuccessfulReferralAction } from "../Referrals/referrals"
 import { AddRewardAction } from "../Reward/Reward"
 import { ActivityTypes } from "@/src/types/Rewards/rewards"
+import { AuthUserAction } from "../User/AuthUserAction"
+import { GetUserPermissionsParsedAction } from "../UserRoles/UserRole"
+import { PermissionChecker } from "@/src/lib/PermissionCheker"
+import { permissions } from "@/src/utils/constants"
+
+/**
+ * Turns the signed-in advisor's "Provide Advisory" preference on or off.
+ * Only users who can receive advisor requests may change it; when false,
+ * GetEligibleAdvisorsForDomain leaves them out of advisor request routing.
+ */
+export const SetProvideAdvisoryAction = CreateServerAction(
+  true,
+  async (enabled: boolean) => {
+    try {
+      const authUser = await AuthUserAction()
+      if (!authUser) return { success: false, error: "Unauthorised" }
+
+      const permsResponse = await GetUserPermissionsParsedAction(
+        authUser.unique_id
+      )
+      if (!permsResponse.success) {
+        return { success: false, error: permsResponse.error }
+      }
+      const permissionChecker = new PermissionChecker(
+        "global",
+        permsResponse.data,
+        false
+      )
+      if (
+        !permissionChecker.canAccess(
+          `advisory.${permissions.advisory.canReceiveAdvisorRequest}`
+        )
+      ) {
+        return {
+          success: false,
+          error: "You do not have permission to provide advisory"
+        }
+      }
+
+      const updatedProfile = await updateUserProfile(authUser.unique_id, {
+        provide_advisory: enabled
+      })
+      if (!updatedProfile) {
+        return { success: false, error: "Profile not found" }
+      }
+
+      return {
+        success: true,
+        data: { provide_advisory: updatedProfile.provide_advisory }
+      }
+    } catch (error) {
+      console.error("SetProvideAdvisoryAction error:", error)
+      return { success: false, error: "Failed to update advisory preference" }
+    }
+  }
+)
 
 export const createUserProfileAction = CreateServerAction(
   true,

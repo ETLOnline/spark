@@ -512,6 +512,13 @@
       "when": 1794293654892,
       "tag": "0072_2026_11_10_115408__disable_user",
       "breakpoints": true
+    },
+    {
+      "idx": 73,
+      "version": "7",
+      "when": 1797843670641,
+      "tag": "0073_2026_12_21_140108__add_provide_advisory_column_in_profile",
+      "breakpoints": true
     }
   ]
 }
