@@ -3,8 +3,10 @@
 import moment from "moment-timezone"
 import { AddToQueue } from "../../queue/addToQueue"
 import { createAbsoluteUrl, getSiteLogoUrl } from "@/src/utils/clientHelper"
+import { DEFAULT_TIMEZONE } from "@/src/utils/constants"
 import { SelectSessionRequest } from "@/src/db/schema"
-import { GetMentorAvailability } from "@/src/db/data-access/mentor/query"
+import { GetMentorAvailabilitySlots } from "@/src/db/data-access/mentor/query"
+import { splitUtcToLocal } from "@/src/utils/timezone"
 
 async function buildSuggestedSlotsHtml(request: SelectSessionRequest) {
   const keys = Array.from(
@@ -14,7 +16,7 @@ async function buildSuggestedSlotsHtml(request: SelectSessionRequest) {
     return `<tr><td style="padding: 16px 20px; font-size: 14px; color: #64748b">Log in to view the proposed dates and times and choose the one that works for you.</td></tr>`
   }
 
-  const slots = await GetMentorAvailability(request.mentor_id)
+  const slots = await GetMentorAvailabilitySlots(request.mentor_id)
   const slotsById = new Map(slots.map((s) => [s.id, s]))
 
   const labels = keys
@@ -26,8 +28,15 @@ async function buildSuggestedSlotsHtml(request: SelectSessionRequest) {
     .map(({ date, slot }) => {
       const dateLabel = moment(date, "YYYY-MM-DD").format("ddd, MMM D, YYYY")
       if (!slot) return dateLabel
-      const start = moment(slot.start_time, "HH:mm").format("h:mm A")
-      const end = moment(slot.end_time, "HH:mm").format("h:mm A")
+      const tz = slot.timezone || DEFAULT_TIMEZONE
+      const start = moment(
+        splitUtcToLocal(slot.start_time, tz).time,
+        "HH:mm"
+      ).format("h:mm A")
+      const end = moment(
+        splitUtcToLocal(slot.end_time, tz).time,
+        "HH:mm"
+      ).format("h:mm A")
       return `${dateLabel} · ${start} – ${end}`
     })
 

@@ -103,11 +103,15 @@ export interface RawAvailabilitySlotRow {
   mentor_last_name: string
   mentor_email: string
   date: string
+  /** Raw UTC datetime string — convert to the mentor's local time-of-day
+   * using `timezone` before treating this as a wall-clock "HH:mm". */
   start_time: string
   end_time: string
   session_type: string
   repeat_type: string
   repeat_end_date: string | null
+  /** The mentor's own profile.timezone, defaults applied by callers. */
+  timezone: string | null
 }
 
 /** `date` is the slot's next upcoming occurrence (computed), not necessarily

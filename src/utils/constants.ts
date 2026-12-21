@@ -448,6 +448,9 @@ export const DAYS = [
 
 export const DAY_HEADERS = DAYS.map((d) => d.slice(0, 3))
 
+/** Fallback zone for any user/mentor who hasn't set profile.timezone yet — matches the schema column default. */
+export const DEFAULT_TIMEZONE = "Asia/Karachi"
+
 /** Max size (in bytes) for an advisor request's proposal file. */
 export const ADVISOR_REQUEST_PROPOSAL_MAX_FILE_SIZE = 50 * 1024 * 1024
 
@@ -473,3 +476,7 @@ export const ADVISOR_REQUEST_PROPOSAL_ACCEPT = [
  * this product has remotely this many rows.
  */
 export const EXPORT_ALL_LIMIT = 100_000
+
+// Full global permission slugs used to tell mentors and students apart in the UI
+export const MENTOR_PERMISSION = `mentorship.${permissions.mentorship.addAvailability}`
+export const STUDENT_PERMISSION = `mentorship.${permissions.mentorship.sessionRequest}`
