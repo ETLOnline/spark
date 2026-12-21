@@ -663,9 +663,11 @@ export default function ProfileScreen({
                               )}
                             </span>
                           </div>
-                          <p className="mt-2 text-sm">
-                            {recommendation.content}
-                          </p>
+                          {recommendation.content?.trim() && (
+                            <p className="mt-2 text-sm">
+                              {recommendation.content}
+                            </p>
+                          )}
                         </div>
                       </div>
                     ))
