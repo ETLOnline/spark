@@ -1,6 +1,6 @@
 {
-  "id": "7dd5f8ff-b43c-45bb-ae85-85ab0d1c6b23",
-  "prevId": "adb4a376-b249-475e-9042-324b736a42ac",
+  "id": "41c91a82-9ae7-49fe-8dee-5e093bbaedc1",
+  "prevId": "f1b9905b-4b0f-45f8-a9d5-ba559586de76",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -2631,6 +2631,116 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.mentor_availability_slots": {
+      "name": "mentor_availability_slots",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "integer",
+          "primaryKey": true,
+          "notNull": true,
+          "identity": {
+            "type": "always",
+            "name": "mentor_availability_slots_id_seq",
+            "schema": "public",
+            "increment": "1",
+            "startWith": "1",
+            "minValue": "1",
+            "maxValue": "2147483647",
+            "cache": "1",
+            "cycle": false
+          }
+        },
+        "mentor_id": {
+          "name": "mentor_id",
+          "type": "varchar",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "start_time": {
+          "name": "start_time",
+          "type": "varchar",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "end_time": {
+          "name": "end_time",
+          "type": "varchar",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "session_type": {
+          "name": "session_type",
+          "type": "varchar",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'1:1'"
+        },
+        "repeat_type": {
+          "name": "repeat_type",
+          "type": "varchar",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'none'"
+        },
+        "repeat_start_date": {
+          "name": "repeat_start_date",
+          "type": "varchar",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "repeat_end_date": {
+          "name": "repeat_end_date",
+          "type": "varchar",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "timezone": {
+          "name": "timezone",
+          "type": "varchar",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'Asia/Karachi'"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "varchar",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "varchar",
+          "primaryKey": false,
+          "notNull": false,
+          "default": "CURRENT_TIMESTAMP"
+        },
+        "deleted_at": {
+          "name": "deleted_at",
+          "type": "varchar",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "mentor_availability_slots_mentor_id_users_unique_id_fk": {
+          "name": "mentor_availability_slots_mentor_id_users_unique_id_fk",
+          "tableFrom": "mentor_availability_slots",
+          "tableTo": "users",
+          "columnsFrom": ["mentor_id"],
+          "columnsTo": ["unique_id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.mentor_availability": {
       "name": "mentor_availability",
       "schema": "",
@@ -3779,6 +3889,13 @@
           "primaryKey": false,
           "notNull": false
         },
+        "timezone": {
+          "name": "timezone",
+          "type": "varchar",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'Asia/Karachi'"
+        },
         "is_mentor_active": {
           "name": "is_mentor_active",
           "type": "boolean",
@@ -4569,6 +4686,18 @@
           "type": "varchar",
           "primaryKey": false,
           "notNull": true
+        },
+        "start_at": {
+          "name": "start_at",
+          "type": "varchar",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "end_at": {
+          "name": "end_at",
+          "type": "varchar",
+          "primaryKey": false,
+          "notNull": false
         },
         "session_type": {
           "name": "session_type",
