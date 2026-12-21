@@ -526,6 +526,13 @@
       "when": 1797088556374,
       "tag": "0074_2026_12_12_231555__add_start_at_end_at_to_session_requests",
       "breakpoints": true
+    },
+    {
+      "idx": 75,
+      "version": "7",
+      "when": 1797857958686,
+      "tag": "0075_2026_12_21_175916__add_provide_advisory_column_in_profile_table",
+      "breakpoints": true
     }
   ]
 }

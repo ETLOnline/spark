@@ -202,6 +202,9 @@ export const profileTable = pgTable("profile", {
   engagement_type: varchar("engagement_type"),
   timezone: varchar("timezone").notNull().default(DEFAULT_TIMEZONE),
   is_mentor_active: boolean("is_mentor_active").notNull().default(false),
+  // Advisor's own opt-in to receive advisory requests. Only meaningful for
+  // users holding advisory.can_receive_advisor_request; false for everyone else.
+  provide_advisory: boolean("provide_advisory").notNull().default(false),
   total_completed_sessions: integer("total_completed_sessions")
     .notNull()
     .default(0),

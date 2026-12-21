@@ -57,9 +57,13 @@ import {
 } from "@/src/utils/helpers"
 import {
   MENTORSHIP_RP_THRESHOLD_ENABLED,
-  REPUTATION_POINTS_REWARD_ID
+  REPUTATION_POINTS_REWARD_ID,
+  permissions
 } from "@/src/utils/constants"
 import { PermissionChecker } from "@/src/lib/PermissionCheker"
+import { Switch } from "@/src/components/ui/switch"
+import { Label } from "@/src/components/ui/label"
+import { SetProvideAdvisoryAction } from "@/src/server-actions/profile/profile"
 import { usePermissionChecker } from "@/src/hooks/usePermissionChecker"
 import { GetUserPermissionsParsedAction } from "@/src/server-actions/UserRoles/UserRole"
 import { UpdateUserProfilePictureAction } from "@/src/server-actions/User/User"
@@ -175,6 +179,27 @@ export default function ProfileScreen({
     useState(false)
   const [hasAdvisorRequestPermission, setHasAdvisorRequestPermission] =
     useState(false)
+  const [canReceiveAdvisorRequests, setCanReceiveAdvisorRequests] =
+    useState(false)
+  const [savingProvideAdvisory, , , setProvideAdvisory] = useServerAction(
+    SetProvideAdvisoryAction
+  )
+
+  const handleProvideAdvisoryChange = async (enabled: boolean) => {
+    const previous = profile?.provide_advisory ?? false
+    setProfile((prev) => (prev ? { ...prev, provide_advisory: enabled } : prev))
+    const res = await setProvideAdvisory(enabled)
+    if (!res?.success) {
+      setProfile((prev) =>
+        prev ? { ...prev, provide_advisory: previous } : prev
+      )
+      toast({
+        title: "Couldn't update advisory preference",
+        description: typeof res?.error === "string" ? res.error : undefined,
+        variant: "destructive"
+      })
+    }
+  }
 
   // Trust Engine visibility (SW-602) — shared rule with the dashboard page
   // and the Trust Engine server actions. hasAvailabilityPermission is the
@@ -252,6 +277,11 @@ export default function ProfileScreen({
         )
         setHasAdvisorRequestPermission(
           permissionChecker.canAccess("advisory.advisor.view_requests")
+        )
+        setCanReceiveAdvisorRequests(
+          permissionChecker.canAccess(
+            `advisory.${permissions.advisory.canReceiveAdvisorRequest}`
+          )
         )
       }
     }
@@ -737,6 +767,28 @@ export default function ProfileScreen({
                   </CardTitle>
                 </CardHeader>
                 <CardContent>
+                  {canReceiveAdvisorRequests && (
+                    <div className="flex items-start justify-between gap-3 mb-3">
+                      <div className="space-y-1">
+                        <Label
+                          htmlFor="provide-advisory"
+                          className="text-sm font-medium"
+                        >
+                          Provide Advisory
+                        </Label>
+                        <p className="text-xs text-muted-foreground">
+                          You won&apos;t receive advisory requests when this
+                          option is turned off.
+                        </p>
+                      </div>
+                      <Switch
+                        id="provide-advisory"
+                        checked={profile?.provide_advisory ?? false}
+                        disabled={savingProvideAdvisory}
+                        onCheckedChange={handleProvideAdvisoryChange}
+                      />
+                    </div>
+                  )}
                   <p className="text-sm text-muted-foreground mb-3">
                     Review and respond to student requests for your advisorship.
                   </p>
