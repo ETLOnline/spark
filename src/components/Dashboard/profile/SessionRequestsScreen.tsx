@@ -1,12 +1,14 @@
 "use client"
 
 import { useCallback, useEffect, useState } from "react"
+import { useAtomValue } from "jotai"
 import moment from "moment-timezone"
 import { CalendarDays, RefreshCw, User, Users } from "lucide-react"
 import { Avatar, AvatarFallback, AvatarImage } from "@/src/components/ui/avatar"
 import { Button } from "@/src/components/ui/button"
 import { Textarea } from "@/src/components/ui/textarea"
 import { useServerAction } from "@/src/hooks/useServerAction"
+import { userStore } from "@/src/store/user/userStore"
 import {
   GetSessionRequestsForMentorByStatusAction,
   RespondToSessionRequestAction
@@ -14,6 +16,8 @@ import {
 import { toast } from "@/src/hooks/use-toast"
 import { SelectSessionRequest } from "@/src/db/schema"
 import { countOccurrences } from "@/src/utils/time"
+import { DEFAULT_TIMEZONE } from "@/src/utils/constants"
+import { toViewerZoneRequest } from "@/src/utils/timezone"
 import {
   Tabs,
   TabsContent,
@@ -47,12 +51,17 @@ export type SessionRequestWithMentee = SelectSessionRequest & {
 
 type StatusTab = "pending" | "accepted" | "rejected"
 
-function formatSlot(request: SessionRequestWithMentee) {
-  const date = moment(request.session_date, "YYYY-MM-DD").format(
-    "dddd, MMM D, YYYY"
+// Converts to the viewer's OWN current zone via the same shared helper used
+// for displaying/comparing requests everywhere else, so this mirrors what
+// Engagements shows for the same booking (see toViewerZoneRequest).
+function formatSlot(request: SessionRequestWithMentee, viewerTimezone: string) {
+  const { session_date, start_time, end_time } = toViewerZoneRequest(
+    request,
+    viewerTimezone
   )
-  const start = moment(request.start_time, "HH:mm").format("h:mm A")
-  const end = moment(request.end_time, "HH:mm").format("h:mm A")
+  const date = moment(session_date, "YYYY-MM-DD").format("dddd, MMM D, YYYY")
+  const start = moment(start_time, "HH:mm").format("h:mm A")
+  const end = moment(end_time, "HH:mm").format("h:mm A")
   return `${date} · ${start} – ${end}`
 }
 
@@ -81,6 +90,8 @@ interface Props {
 }
 
 export function SessionRequestsScreen({ mentorId }: Props) {
+  const authUser = useAtomValue(userStore.AuthUser)
+  const viewerTimezone = authUser?.profile?.timezone || DEFAULT_TIMEZONE
   const [activeStatus, setActiveStatus] = useState<StatusTab>("pending")
   const [currentPage, setCurrentPage] = useState(1)
   const [requests, setRequests] = useState<SessionRequestWithMentee[]>([])
@@ -240,7 +251,7 @@ export function SessionRequestsScreen({ mentorId }: Props) {
                   </p>
                   <p className="text-xs text-muted-foreground flex items-center gap-1 mt-1.5">
                     <CalendarDays className="h-3 w-3 shrink-0" />
-                    {formatSlot(request)}
+                    {formatSlot(request, viewerTimezone)}
                   </p>
                   {formatRecurrence(request) && (
                     <p className="text-xs text-primary flex items-center gap-1 mt-1">

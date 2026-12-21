@@ -4,6 +4,7 @@ import { AdvisorRequestStatus } from "@/src/types/AdvisorRequest/AdvisorRequest"
 import { MilestoneStatus } from "@/src/types/Milestone/Milestone"
 import { PostStatus } from "@/src/types/Post/PostStatus"
 import type { PostModerationResult } from "@/src/services/ai/schemas/postCheck.schema"
+import { DEFAULT_TIMEZONE } from "@/src/utils/constants"
 import {
   integer,
   pgTable,
@@ -199,6 +200,7 @@ export const profileTable = pgTable("profile", {
   professional_title: varchar("professional_title"),
   company: varchar("company"),
   engagement_type: varchar("engagement_type"),
+  timezone: varchar("timezone").notNull().default(DEFAULT_TIMEZONE),
   is_mentor_active: boolean("is_mentor_active").notNull().default(false),
   // Advisor's own opt-in to receive advisory requests. Only meaningful for
   // users holding advisory.can_receive_advisor_request; false for everyone else.
@@ -245,14 +247,42 @@ export type InsertMentorAvailability =
 export type SelectMentorAvailability =
   typeof mentorAvailabilityTable.$inferSelect
 
-export const mentorAvailabilityRelations = relations(
-  mentorAvailabilityTable,
-  ({ many }) => ({
-    sessionRequests: many(sessionRequestsTable, {
-      relationName: "mentorAvailabilityToRequests"
-    })
-  })
+/**
+ * Replacement for mentor_availability — old table is left untouched, existing
+ * rows are migrated into this one by MigrateMentorAvailabilityToSlotsSeed
+ * (a one-time seed, not a SQL migration). start_time/end_time
+ * are combined UTC datetime text, same storage style as created_at/updated_at
+ * (e.g. "2026-12-10 09:00:00.000000+00"), instead of separate date/time-of-day
+ * fields. repeat_start_date is new — the old table only had repeat_end_date,
+ * with "start" implicitly meant by the generic `date` column. `timezone` is
+ * a snapshot of profile.timezone at the moment this row was written — the
+ * mentor's zone can change later (see TimezoneSelector/SetUserTimezoneAction),
+ * but repeat_start_date/repeat_end_date are naive local dates with no zone
+ * embedded in them, so this is what keeps them interpretable against the
+ * zone they were actually set in, not whatever the mentor's current zone is.
+ */
+export const mentorAvailabilitySlotsTable = pgTable(
+  "mentor_availability_slots",
+  {
+    id: integer().primaryKey().generatedAlwaysAsIdentity(),
+    mentor_id: varchar("mentor_id")
+      .notNull()
+      .references(() => usersTable.unique_id, { onDelete: "cascade" }),
+    start_time: varchar("start_time").notNull(),
+    end_time: varchar("end_time").notNull(),
+    session_type: varchar("session_type").notNull().default("1:1"),
+    repeat_type: varchar("repeat_type").notNull().default("none"),
+    repeat_start_date: varchar("repeat_start_date").notNull(),
+    repeat_end_date: varchar("repeat_end_date"),
+    timezone: varchar("timezone").notNull().default(DEFAULT_TIMEZONE),
+    ...timestamps
+  }
 )
+
+export type InsertMentorAvailabilitySlot =
+  typeof mentorAvailabilitySlotsTable.$inferInsert
+export type SelectMentorAvailabilitySlot =
+  typeof mentorAvailabilitySlotsTable.$inferSelect
 
 export const sessionRequestsTable = pgTable("session_requests", {
   id: integer().primaryKey().generatedAlwaysAsIdentity(),
@@ -266,6 +296,20 @@ export const sessionRequestsTable = pgTable("session_requests", {
   session_date: varchar("session_date").notNull(), // YYYY-MM-DD (the anchor / first occurrence)
   start_time: varchar("start_time").notNull(),
   end_time: varchar("end_time").notNull(),
+  // True UTC instant of this request's anchor occurrence (same string shape
+  // as mentor_availability_slots.start_time/end_time), alongside the legacy
+  // session_date/start_time/end_time above (which stay mentor-zone-
+  // normalized for display, but are frozen to whatever zone was active when
+  // each row was written — start_at/end_at are what overlap/conflict checks
+  // compare against, since they stay correct even after a mentor changes
+  // zones). Nullable for now: populated for every new row going forward, and
+  // backfilled for pre-existing rows by BackfillSessionRequestStartAtSeed,
+  // but the column only becomes NOT NULL (via a follow-up migration) once
+  // the backfill has been confirmed to have run in every environment —
+  // declaring it NOT NULL here before that migration exists would make the
+  // schema disagree with the actual database.
+  start_at: varchar("start_at"),
+  end_at: varchar("end_at"),
   session_type: varchar("session_type").notNull(),
   topic: varchar("topic").notNull(),
   description: varchar("description"),
@@ -305,15 +349,10 @@ export const sessionRequestsRelations = relations(
       references: [spacesTable.id],
       relationName: "sessionRequestToSpace"
     }),
-    availabilitySlot: one(mentorAvailabilityTable, {
+    availabilitySlot: one(mentorAvailabilitySlotsTable, {
       fields: [sessionRequestsTable.availability_slot_id],
-      references: [mentorAvailabilityTable.id],
+      references: [mentorAvailabilitySlotsTable.id],
       relationName: "sessionRequestToSlot"
-    }),
-    mentorAvailability: one(mentorAvailabilityTable, {
-      fields: [sessionRequestsTable.mentor_id],
-      references: [mentorAvailabilityTable.mentor_id],
-      relationName: "mentorAvailabilityToRequests"
     })
   })
 )

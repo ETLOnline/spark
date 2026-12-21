@@ -25,6 +25,8 @@ import { BackfillLedgerCommunityIdSeed } from "./BackfillLedgerCommunityIdSeed"
 import { DeduplicateUserRolesSeed } from "./DeduplicateUserRolesSeed"
 import { PersonalEmailDomainsSeed } from "./PersonalEmailDomainsSeed"
 import { BackfillProvideAdvisorySeed } from "./BackfillProvideAdvisorySeed"
+import { MigrateMentorAvailabilityToSlotsSeed } from "./MigrateMentorAvailabilityToSlotsSeed"
+import { BackfillSessionRequestStartAtSeed } from "./BackfillSessionRequestStartAtSeed"
 
 const SEEDERS: Record<string, () => Promise<void>> = {
   FeatureSeed,
@@ -53,7 +55,9 @@ const SEEDERS: Record<string, () => Promise<void>> = {
   DeduplicateUserRolesSeed,
   IdentityVerificationEmailSeed,
   PersonalEmailDomainsSeed,
-  BackfillProvideAdvisorySeed
+  BackfillProvideAdvisorySeed,
+  MigrateMentorAvailabilityToSlotsSeed,
+  BackfillSessionRequestStartAtSeed
 }
 
 async function runSeeders() {
@@ -76,7 +80,9 @@ async function runSeeders() {
       "BackfillLedgerCommunityIdSeed",
       "IdentityVerificationEmailSeed",
       // One-time backfill; re-running would re-enable advisors who opted out
-      "BackfillProvideAdvisorySeed"
+      "BackfillProvideAdvisorySeed",
+      "MigrateMentorAvailabilityToSlotsSeed",
+      "BackfillSessionRequestStartAtSeed"
     ]
 
     const seederNames =

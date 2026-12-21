@@ -516,8 +516,15 @@
     {
       "idx": 73,
       "version": "7",
-      "when": 1797843670641,
-      "tag": "0073_2026_12_21_140108__add_provide_advisory_column_in_profile",
+      "when": 1796976817709,
+      "tag": "0073_2026_12_11_161336__add_time_zone_in_profile_and_new_table_for_avalibity_time_slot_for_mentor",
+      "breakpoints": true
+    },
+    {
+      "idx": 74,
+      "version": "7",
+      "when": 1797088556374,
+      "tag": "0074_2026_12_12_231555__add_start_at_end_at_to_session_requests",
       "breakpoints": true
     }
   ]
