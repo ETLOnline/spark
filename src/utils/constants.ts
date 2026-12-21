@@ -473,3 +473,7 @@ export const ADVISOR_REQUEST_PROPOSAL_ACCEPT = [
  * this product has remotely this many rows.
  */
 export const EXPORT_ALL_LIMIT = 100_000
+
+// Full global permission slugs used to tell mentors and students apart in the UI
+export const MENTOR_PERMISSION = `mentorship.${permissions.mentorship.addAvailability}`
+export const STUDENT_PERMISSION = `mentorship.${permissions.mentorship.sessionRequest}`
