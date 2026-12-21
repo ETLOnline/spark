@@ -24,6 +24,8 @@ import { RewardLevelsSeed } from "./RewardLevelsSeed"
 import { BackfillLedgerCommunityIdSeed } from "./BackfillLedgerCommunityIdSeed"
 import { DeduplicateUserRolesSeed } from "./DeduplicateUserRolesSeed"
 import { PersonalEmailDomainsSeed } from "./PersonalEmailDomainsSeed"
+import { MigrateMentorAvailabilityToSlotsSeed } from "./MigrateMentorAvailabilityToSlotsSeed"
+import { BackfillSessionRequestStartAtSeed } from "./BackfillSessionRequestStartAtSeed"
 
 const SEEDERS: Record<string, () => Promise<void>> = {
   FeatureSeed,
@@ -51,7 +53,9 @@ const SEEDERS: Record<string, () => Promise<void>> = {
   BackfillLedgerCommunityIdSeed,
   DeduplicateUserRolesSeed,
   IdentityVerificationEmailSeed,
-  PersonalEmailDomainsSeed
+  PersonalEmailDomainsSeed,
+  MigrateMentorAvailabilityToSlotsSeed,
+  BackfillSessionRequestStartAtSeed
 }
 
 async function runSeeders() {
@@ -72,7 +76,9 @@ async function runSeeders() {
       "JoinInviteEmailSeed",
       "ContactUsEmailTemplatesSeed",
       "BackfillLedgerCommunityIdSeed",
-      "IdentityVerificationEmailSeed"
+      "IdentityVerificationEmailSeed",
+      "MigrateMentorAvailabilityToSlotsSeed",
+      "BackfillSessionRequestStartAtSeed"
     ]
 
     const seederNames =
