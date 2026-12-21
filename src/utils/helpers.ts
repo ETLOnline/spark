@@ -169,6 +169,14 @@ export const isEntitySpace = (
   return (entity as SelectSpace).space_name !== undefined
 }
 
+/** A Mentorship Space is never nested under a Channel/Community —
+ * channel_id is always null for it (see createIndependentSpace). Features
+ * that only make sense under a Community (e.g. FYP Advisory) should gate on
+ * this rather than on space_type, which is public/private visibility. */
+export const isMentorshipSpace = (
+  space: Pick<SelectSpace, "channel_id">
+): boolean => !space.channel_id
+
 export const getInitials = (string: string) => {
   return string
     .split(" ")

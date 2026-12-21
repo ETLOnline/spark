@@ -37,7 +37,7 @@ import {
 import { channelStore } from "@/src/store/channel/channelStore"
 import { spaceStore } from "@/src/store/space/spaceStore"
 import { userStore } from "@/src/store/user/userStore"
-import { slugify } from "@/src/utils/helpers"
+import { isMentorshipSpace, slugify } from "@/src/utils/helpers"
 import { zodResolver } from "@hookform/resolvers/zod"
 import { useAtom, useAtomValue, useSetAtom } from "jotai"
 import { CircleCheck, CircleXIcon } from "lucide-react"
@@ -83,7 +83,18 @@ function CreateSpaceModal({
 
   const [editSpace, setEditSpace] = useState(false)
 
-  const isCommunityFypEnabled = !!selectedChannel?.community?.is_FYP_enable
+  // Editing a Mentorship Space: derive from the space itself, not the global
+  // selectedChannel atom, which only ever gets set while browsing a Channel's
+  // spaces and can still hold a stale channel after navigating here from
+  // there — trusting it could otherwise let FYP be switched on for a
+  // Mentorship Space. Creating a new space is unaffected (always reached
+  // from a Channel's own spaces page, where selectedChannel is current).
+  const isSpaceMentorship = selectedSpace
+    ? isMentorshipSpace(selectedSpace)
+    : false
+  const isCommunityFypEnabled = isSpaceMentorship
+    ? false
+    : !!selectedChannel?.community?.is_FYP_enable
 
   const [addSpaceLoading, addSpaceData, addSpaceError, CreateNewSpace] =
     useServerAction(CreateSpaceAction)
@@ -213,7 +224,7 @@ function CreateSpaceModal({
     } else {
       data.publish_space = 0
     }
-    data.is_FYP_enable = data.is_FYP_enable === true
+    data.is_FYP_enable = isSpaceMentorship ? false : data.is_FYP_enable === true
     if (!selectedSpace) {
       handleCreateSpace(data)
     } else handleUpdateSpace(data)
@@ -438,7 +449,13 @@ function CreateSpaceModal({
                 </div>
 
                 {/* Publish Space & Enable FYP */}
-                <div className="grid grid-cols-2 gap-3">
+                <div
+                  className={
+                    isSpaceMentorship
+                      ? "grid grid-cols-1 gap-3"
+                      : "grid grid-cols-2 gap-3"
+                  }
+                >
                   <div className="flex items-center justify-between gap-2 rounded-lg border p-3">
                     <div className="space-y-0.5">
                       <Label htmlFor="publish_space" className="font-semibold">
@@ -457,28 +474,33 @@ function CreateSpaceModal({
                       )}
                     />
                   </div>
-                  <div className="flex items-center justify-between gap-2 rounded-lg border p-3">
-                    <div className="space-y-0.5">
-                      <Label htmlFor="is_FYP_enable" className="font-semibold">
-                        FYP Feature
-                      </Label>
-                      <p className="text-sm text-muted-foreground">
-                        {!isCommunityFypEnabled && "Disabled by admin"}
-                      </p>
+                  {!isSpaceMentorship && (
+                    <div className="flex items-center justify-between gap-2 rounded-lg border p-3">
+                      <div className="space-y-0.5">
+                        <Label
+                          htmlFor="is_FYP_enable"
+                          className="font-semibold"
+                        >
+                          FYP Feature
+                        </Label>
+                        <p className="text-sm text-muted-foreground">
+                          {!isCommunityFypEnabled && "Disabled by admin"}
+                        </p>
+                      </div>
+                      <Controller
+                        name="is_FYP_enable"
+                        control={form.control}
+                        render={({ field }) => (
+                          <Switch
+                            id="is_FYP_enable"
+                            checked={isCommunityFypEnabled && !!field.value}
+                            onCheckedChange={field.onChange}
+                            disabled={!isCommunityFypEnabled}
+                          />
+                        )}
+                      />
                     </div>
-                    <Controller
-                      name="is_FYP_enable"
-                      control={form.control}
-                      render={({ field }) => (
-                        <Switch
-                          id="is_FYP_enable"
-                          checked={isCommunityFypEnabled && !!field.value}
-                          onCheckedChange={field.onChange}
-                          disabled={!isCommunityFypEnabled}
-                        />
-                      )}
-                    />
-                  </div>
+                  )}
                 </div>
               </div>
 
