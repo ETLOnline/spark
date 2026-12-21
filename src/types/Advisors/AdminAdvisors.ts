@@ -5,6 +5,23 @@ import { PaginationType } from "@/src/components/common/types/pagination.type"
 export const ADVISOR_FILTERS = ["all", "active", "verified"] as const
 export type AdvisorFilter = (typeof ADVISOR_FILTERS)[number]
 
+/**
+ * Status of an advisory request from one advisor's point of view (see
+ * advisorRequestStatusSql in db/data-access/advisors/query.ts).
+ */
+export const ADVISOR_REQUEST_STATUSES = [
+  "pending",
+  "accepted",
+  "rejected",
+  "expired"
+] as const
+export type AdvisorRequestViewStatus = (typeof ADVISOR_REQUEST_STATUSES)[number]
+
+/** Advisory requests routed to one advisor, per status. */
+export type AdvisorRequestCounts = Record<AdvisorRequestViewStatus, number> & {
+  total: number
+}
+
 /** One row of the admin Advisors list. */
 export type AdminAdvisorRow = {
   id: string
@@ -15,7 +32,31 @@ export type AdminAdvisorRow = {
   domains: string[]
   activeProjects: number
   completedProjects: number
+  requestCounts: AdvisorRequestCounts
 }
+
+/** One advisory request routed to an advisor (admin advisor requests page). */
+export type AdminAdvisorRequestRow = {
+  id: string
+  studentName: string
+  projectTitle: string
+  domain: string | null
+  status: AdvisorRequestViewStatus
+  /** ISO date the request was submitted. */
+  submittedAt: string | null
+  communityName: string | null
+  channelName: string | null
+  spaceName: string | null
+  /** Link to the request's space; null when the space no longer exists. */
+  spaceHref: string | null
+}
+
+/** The admin advisor requests page: one page of requests plus the advisor and per-status counts. */
+export type AdminAdvisorRequestsPage =
+  PaginatedResult<AdminAdvisorRequestRow> & {
+    advisorName: string | null
+    counts: AdvisorRequestCounts
+  }
 
 /** One row of the admin Projects Completed list. An FYP project is a space. */
 export type AdminCompletedProjectRow = {
