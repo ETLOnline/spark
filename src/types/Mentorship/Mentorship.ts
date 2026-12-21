@@ -23,11 +23,7 @@ export interface MentorListItem {
   sessionsCompleted: number
 }
 
-export type SessionListStatusFilter =
-  | "completed"
-  | "pending"
-  | "overdue"
-  | "rejected"
+export type SessionListStatusFilter = "completed" | "pending" | "rejected"
 
 export interface SessionListFilters {
   status?: SessionListStatusFilter

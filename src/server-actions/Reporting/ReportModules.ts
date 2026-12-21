@@ -410,7 +410,6 @@ export const GetMentorshipReportModuleAction = CreateServerAction(
         sessions: {
           total: Number(sessions.total),
           pending: Number(sessions.pending),
-          overdue: Number(sessions.overdue ?? 0),
           completed: Number(sessions.completed),
           rejected: Number(sessions.rejected)
         },

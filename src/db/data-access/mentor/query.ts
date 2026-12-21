@@ -18,7 +18,6 @@ import {
   SQLWrapper
 } from "drizzle-orm"
 import { alias } from "drizzle-orm/pg-core"
-import moment from "moment-timezone"
 import { db } from "../.."
 import { recurrencesOverlap, toMins } from "@/src/utils/time"
 import {
@@ -1210,58 +1209,27 @@ const buildSessionCompletedCondition = (): SQL =>
     sessionMenteeFeedbackSubmittedFragment
   ) as SQL
 
-/**
- * The session's end (anchor session_date + end_time) is in the past. Times are
- * stored as naive local strings, so "now" is the app server's local time —
- * same comparison deriveEngagementStatus (profile/engagements/types.ts) makes
- * client-side for its "overdue" engagement status. Built per call so "now"
- * isn't frozen at module load.
- */
-const sessionEndPassedFragment = (
-  cols: {
-    session_date: SQLWrapper
-    end_time: SQLWrapper
-  } = sessionRequestsTable
-): SQL =>
-  sql`(${cols.session_date} || ' ' || ${cols.end_time})::timestamp < ${moment().format("YYYY-MM-DD HH:mm:ss")}::timestamp`
-
-/** Accepted, its end time has passed, but not yet completed (attendance /
- * feedback still missing). Carved out of the "pending" residual bucket. */
-const buildSessionOverdueCondition = (): SQL =>
-  and(
-    eq(sessionRequestsTable.status, "accepted"),
-    sessionEndPassedFragment(),
-    not(buildSessionCompletedCondition())
-  ) as SQL
-
-const sessionStatusCaseFragment = () => sql<SessionListStatusFilter>`
+const sessionStatusCaseFragment = sql<SessionListStatusFilter>`
   case
     when ${sessionRequestsTable.status} = 'rejected' then 'rejected'
-    when ${buildSessionCompletedCondition()} then 'completed'
     when ${sessionRequestsTable.status} = 'accepted'
-      and ${sessionEndPassedFragment()}
-    then 'overdue'
+      and ${sessionAttendeeConfirmedFragment}
+      and ${sessionMentorFeedbackSubmittedFragment}
+      and ${sessionMenteeFeedbackSubmittedFragment}
+    then 'completed'
     else 'pending'
   end
 `
 
-// "pending" is the residual bucket (minus overdue). The snapshot aggregate's
-// greatest(total - rejected - completed, 0) in reporting/mentorship/query.ts
-// still counts overdue sessions inside its "pending" figure.
+// "pending" is the residual bucket — mirrors the existing aggregate's
+// greatest(total - rejected - completed, 0) in reporting/mentorship/query.ts.
 const buildSessionListStatusCondition = (status?: SessionListStatusFilter) => {
   if (status === "completed") return buildSessionCompletedCondition()
   if (status === "rejected") return eq(sessionRequestsTable.status, "rejected")
-  if (status === "overdue") return buildSessionOverdueCondition()
   if (status === "pending")
     return and(
       ne(sessionRequestsTable.status, "rejected"),
-      not(buildSessionCompletedCondition()),
-      not(
-        and(
-          eq(sessionRequestsTable.status, "accepted"),
-          sessionEndPassedFragment()
-        ) as SQL
-      )
+      not(buildSessionCompletedCondition())
     )
   return undefined
 }
@@ -1348,7 +1316,7 @@ export async function GetSessionsList(
       end_time: sessionRequestsTable.end_time,
       session_type: sessionRequestsTable.session_type,
       topic: sessionRequestsTable.topic,
-      status: sessionStatusCaseFragment(),
+      status: sessionStatusCaseFragment,
       mentor_id: sessionRequestsTable.mentor_id,
       mentor_first_name: mentorUser.first_name,
       mentor_last_name: mentorUser.last_name,
@@ -1468,14 +1436,7 @@ export async function GetSessionById(sessionId: number) {
       mentor: { with: { profile: true } },
       mentee: true,
       space: { with: { channel: true } }
-    },
-    // Same "end time passed" rule as the sessions list's overdue bucket.
-    // Relational queries alias the table, so pass the aliased columns.
-    extras: (fields) => ({
-      session_end_passed: sql<boolean>`${sessionEndPassedFragment(fields)}`.as(
-        "session_end_passed"
-      )
-    })
+    }
   })
   if (!session || !session.mentor || !session.mentee) return null
 
@@ -1533,9 +1494,7 @@ export async function GetSessionById(sessionId: number) {
           mentorConfirmed &&
           mentorSubmittedFeedback
         ? "completed"
-        : session.status === "accepted" && session.session_end_passed
-          ? "overdue"
-          : "pending"
+        : "pending"
 
   return {
     session,

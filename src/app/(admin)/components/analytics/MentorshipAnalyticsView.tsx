@@ -44,7 +44,6 @@ import { formatPercent, getInitials } from "./format"
 const SESSION_STATUS_TO_FILTER: Record<string, string> = {
   Completed: "completed",
   Pending: "pending",
-  Overdue: "overdue",
   Rejected: "rejected"
 }
 
@@ -163,13 +162,6 @@ export default function MentorshipAnalyticsView() {
           count: mentorship.sessions.pending,
           bg: "bg-blue-500",
           stroke: "text-blue-500"
-        },
-        {
-          label: "Overdue",
-          // Snapshots saved before this field existed don't have it.
-          count: mentorship.sessions.overdue ?? 0,
-          bg: "bg-red-500",
-          stroke: "text-red-500"
         }
       ]
     : []

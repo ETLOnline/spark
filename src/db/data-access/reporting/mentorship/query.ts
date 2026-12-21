@@ -1,5 +1,4 @@
 import { SQL, sql } from "drizzle-orm"
-import moment from "moment-timezone"
 import { db } from "../../.."
 import {
   RawTotal,
@@ -64,34 +63,15 @@ export async function GetMentorTotalsRaw(): Promise<RawMentorTotalsRow> {
  * counter) — two independent mechanisms computing the same thing is exactly
  * what let this KPI and the live list disagree before. Every other field
  * here now derives from the same single condition too, so
- * total == pending + overdue + completed + rejected exactly, by construction.
- *
- * "Overdue" = accepted, not completed, and its end (session_date + end_time)
- * has passed — same rule as buildSessionOverdueCondition in
- * db/data-access/mentor/query.ts. Times are naive local strings, so "now" is
- * the app server's local time, passed in rather than the DB's now(). Overdue
- * sessions are excluded from "pending".
+ * total == pending + completed + rejected exactly, by construction.
  */
 export async function GetMentorSessionTotalsRaw(): Promise<RawSessionsRow> {
-  const now = moment().format("YYYY-MM-DD HH:mm:ss")
   const rows = await db.execute(sql`
     select
       count(*) as total,
       count(*) filter (where sr.status = 'rejected') as rejected,
       count(*) filter (where sr.status != 'rejected' and completed.is_completed) as completed,
-      count(*) filter (
-        where sr.status = 'accepted'
-          and not completed.is_completed
-          and (sr.session_date || ' ' || sr.end_time)::timestamp < ${now}::timestamp
-      ) as overdue,
-      count(*) filter (
-        where sr.status != 'rejected'
-          and not completed.is_completed
-          and not (
-            sr.status = 'accepted'
-            and (sr.session_date || ' ' || sr.end_time)::timestamp < ${now}::timestamp
-          )
-      ) as pending
+      count(*) filter (where sr.status != 'rejected' and not completed.is_completed) as pending
     from session_requests sr
     cross join lateral (
       select
