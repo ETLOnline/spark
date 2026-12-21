@@ -14,13 +14,13 @@ import {
   SelectValue
 } from "@/src/components/ui/select"
 import { cn } from "@/src/lib/utils"
-import { SelectMentorAvailability } from "@/src/db/schema"
 import {
   formatDuration,
   formatTime,
   getDurationOptions,
   getRepeatUntilOptions,
   getStartTimeOptions,
+  LocalAvailabilitySlot,
   minsToTime,
   repeatLabel,
   TimeRange
@@ -35,7 +35,7 @@ import {
 const NO_END_VALUE = "__no_end__"
 
 interface SessionRequestFormProps {
-  slot: SelectMentorAvailability
+  slot: LocalAvailabilitySlot
   unavailableRanges: TimeRange[]
   startTime: string
   onStartTimeChange: (value: string) => void

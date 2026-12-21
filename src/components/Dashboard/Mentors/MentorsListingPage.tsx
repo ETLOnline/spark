@@ -1,6 +1,7 @@
 "use client"
 
 import { useState, useMemo, useEffect } from "react"
+import { useAtomValue } from "jotai"
 import { useDebouncedCallback } from "use-debounce"
 import { Search } from "lucide-react"
 import { Input } from "@/src/components/ui/input"
@@ -14,9 +15,13 @@ import type { PaginationType } from "@/src/components/common/types/pagination.ty
 import { useServerAction } from "@/src/hooks/useServerAction"
 import { GetActiveMentorsAction } from "@/src/server-actions/Mentor/MentorActions"
 import type { GetMentorFilters } from "@/src/db/data-access/mentor/query"
+import { userStore } from "@/src/store/user/userStore"
+import { DEFAULT_TIMEZONE } from "@/src/utils/constants"
 import { Badge } from "../../ui/badge"
 
 export default function MentorsListingPage() {
+  const viewerTimezone =
+    useAtomValue(userStore.AuthUser)?.profile?.timezone || DEFAULT_TIMEZONE
   const [search, setSearch] = useState("")
   const [debouncedSearch, setDebouncedSearch] = useState("")
   const [currentPage, setCurrentPage] = useState(1)
@@ -48,6 +53,13 @@ export default function MentorsListingPage() {
         const filters: GetMentorFilters = {
           availabilityFrom: drawerFilters.availability?.from,
           availabilityTo: drawerFilters.availability?.to,
+          // Needed to interpret availabilityFrom/To, which arrive as
+          // zone-less local wall-clock digits from a datetime-local input —
+          // use the viewer's own profile timezone (not the browser's, which
+          // can differ, e.g. a user traveling or testing with devtools).
+          availabilityTimezone: drawerFilters.availability
+            ? viewerTimezone
+            : undefined,
           searchedItem: debouncedSearch || undefined,
           skills:
             drawerFilters.skills.length > 0 ? drawerFilters.skills : undefined,
@@ -77,7 +89,7 @@ export default function MentorsListingPage() {
       }
     }
     load()
-  }, [drawerFilters, debouncedSearch, currentPage])
+  }, [drawerFilters, debouncedSearch, currentPage, viewerTimezone])
 
   const mentors = mentorData.mentors
   const pagination = mentorData.pagination
