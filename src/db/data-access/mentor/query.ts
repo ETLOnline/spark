@@ -321,6 +321,25 @@ export const sessionGroupsSql = (where?: SQL) => sql`(
 )`
 
 /**
+ * Per-row condition for a query over session_requests: true when the row's
+ * session group (see sessionGroupsSql) is completed. For a group session
+ * every mentee row counts only once the WHOLE group is completed; a 1:1 is
+ * its own group, so it keeps the old per-row rule. Same rule as the Sessions
+ * list / KPI / leaderboard.
+ * `row` is the outer table's alias — a code constant, and NOT "sr" (that
+ * alias is used inside sessionGroupsSql).
+ */
+export const sessionRowInCompletedGroupSql = (
+  row: string = "session_requests"
+) => sql`exists (
+  select 1
+  from ${sessionGroupsSql(sql`sr.mentor_id = ${sql.raw(row)}.mentor_id`)} g
+  where g.group_key = ${sql.raw(sessionGroupKeySql(row))}
+    and not g.is_rejected
+    and g.is_completed
+)`
+
+/**
  * Live count of a mentor's completed sessions, per session group (see
  * sessionGroupsSql): a group session (one session_requests row per mentee)
  * counts once, and is completed only when the mentor confirmed, the mentor
@@ -1104,7 +1123,7 @@ export async function ArchiveGroupSessionSpace(sessionIds: number[]) {
 }
 
 /**
- * Mirrors buildSessionCompletedCondition below: a session only counts as
+ * Mirrors sessionGroupsSql's is_completed above: a session only counts as
  * complete (and bumps the mentor's profile.total_completed_sessions) once
  * the mentor confirmed attendance AND BOTH mentor and mentee submitted
  * feedback. Called after any one of those three things happens, from
@@ -1589,7 +1608,7 @@ export async function GetSessionsList(
 }
 
 /**
- * Unique users with at least one *completed* session (buildSessionCompletedCondition)
+ * Unique users with at least one *completed* session (sessionRowInCompletedGroupSql)
  * as mentee — one row per mentee however many sessions they attended. Backs
  * the admin "Total mentees" card + list; count comes from count(*) over().
  */
@@ -1645,7 +1664,7 @@ export async function GetEngagedMenteesList(
       menteeUser,
       eq(menteeUser.unique_id, sessionRequestsTable.mentee_id)
     )
-    .where(and(buildSessionCompletedCondition(), searchCondition) as SQL)
+    .where(and(sessionRowInCompletedGroupSql(), searchCondition) as SQL)
     .groupBy(menteeUser.unique_id)
     .orderBy(
       desc(sql`count(${sessionRequestsTable.id})`),
