@@ -48,12 +48,23 @@ import {
   CardTitle,
   CardContent
 } from "@/src/components/ui/card"
-import { generateUrl, getPagePath, getUserRole } from "@/src/utils/helpers"
+import {
+  canViewTrustEngine,
+  generateUrl,
+  getPagePath,
+  getUserRole,
+  userHasGlobalRole
+} from "@/src/utils/helpers"
 import {
   MENTORSHIP_RP_THRESHOLD_ENABLED,
-  REPUTATION_POINTS_REWARD_ID
+  REPUTATION_POINTS_REWARD_ID,
+  permissions
 } from "@/src/utils/constants"
 import { PermissionChecker } from "@/src/lib/PermissionCheker"
+import { Switch } from "@/src/components/ui/switch"
+import { Label } from "@/src/components/ui/label"
+import { SetProvideAdvisoryAction } from "@/src/server-actions/profile/profile"
+import { usePermissionChecker } from "@/src/hooks/usePermissionChecker"
 import { GetUserPermissionsParsedAction } from "@/src/server-actions/UserRoles/UserRole"
 import { UpdateUserProfilePictureAction } from "@/src/server-actions/User/User"
 import { useServerAction } from "@/src/hooks/useServerAction"
@@ -66,6 +77,7 @@ import RecommendationsModal from "./RecommendationsModal"
 import { GetRecommendationAction } from "@/src/server-actions/Recommendation/recommendation"
 import moment from "moment"
 import ChangeCoverImageDialog from "./changeCoverImageDialog"
+import { EmailVerificationDialog } from "../../ProfileCompletion/EmailVerification/EmailVerificationDialog"
 import Image from "next/image"
 import { useAtomValue } from "jotai"
 import { userStore } from "@/src/store/user/userStore"
@@ -73,7 +85,7 @@ import EditSocialLinksModal from "./user/SocialLinksModal"
 import EditMentorModal from "./EditMentorModal"
 import {
   GetAcceptedSessionRequestsForMentorAction,
-  GetMentorAvailabilityAction
+  GetMentorAvailabilitySlotsAction
 } from "@/src/server-actions/Mentor/MentorActions"
 import { toLocalDateStr } from "@/src/lib/utils"
 import Link from "next/link"
@@ -125,6 +137,7 @@ export default function ProfileScreen({
   const [selectedCertificate, setSelectedCertificate] =
     useState<SelectCertificate | null>(null)
   const [isChangeCoverImageOpen, setIsChangeCoverImageOpen] = useState(false)
+  const [isVerifyIdentityOpen, setIsVerifyIdentityOpen] = useState(false)
   const [isMyProfile, setIsMyProfile] = useState<boolean | undefined>(undefined)
 
   const [recommendations, setRecommendations] = useState<
@@ -144,7 +157,7 @@ export default function ProfileScreen({
     }[]
   >([])
   const [, , , getMentorAvailability] = useServerAction(
-    GetMentorAvailabilityAction
+    GetMentorAvailabilitySlotsAction
   )
   const [activeSpaces, setActiveSpaces] = useState<SelectSpace[]>([])
   const [, , , getSpacesForUser] = useServerAction(GetSpacesForUserAction)
@@ -166,6 +179,47 @@ export default function ProfileScreen({
     useState(false)
   const [hasAdvisorRequestPermission, setHasAdvisorRequestPermission] =
     useState(false)
+  const [canReceiveAdvisorRequests, setCanReceiveAdvisorRequests] =
+    useState(false)
+  const [savingProvideAdvisory, , , setProvideAdvisory] = useServerAction(
+    SetProvideAdvisoryAction
+  )
+
+  const handleProvideAdvisoryChange = async (enabled: boolean) => {
+    const previous = profile?.provide_advisory ?? false
+    setProfile((prev) => (prev ? { ...prev, provide_advisory: enabled } : prev))
+    const res = await setProvideAdvisory(enabled)
+    if (!res?.success) {
+      setProfile((prev) =>
+        prev ? { ...prev, provide_advisory: previous } : prev
+      )
+      toast({
+        title: "Couldn't update advisory preference",
+        description: typeof res?.error === "string" ? res.error : undefined,
+        variant: "destructive"
+      })
+    }
+  }
+
+  // Trust Engine visibility (SW-602) — shared rule with the dashboard page
+  // and the Trust Engine server actions. hasAvailabilityPermission is the
+  // profile owner's mentor flag (fetched below); viewerCanAccess/viewerIsAdmin
+  // are the viewer's own, from the permission store.
+  const viewerIsAdmin = useAtomValue(userStore.SuperAdmin)
+  const { canAccess: viewerCanAccess } = usePermissionChecker("global")
+  const canSeeTrustEngine = canViewTrustEngine(
+    {
+      uniqueId: authUser?.unique_id ?? "",
+      isStudent: userHasGlobalRole(authUser, "Student"),
+      isSuperAdmin: viewerIsAdmin,
+      isMentor: viewerCanAccess("mentorship.add_availibility")
+    },
+    {
+      uniqueId: user.unique_id,
+      isFaculty: userHasGlobalRole(user, "Faculty"),
+      isMentor: hasAvailabilityPermission
+    }
+  )
 
   const [, , , profileSkills, profileInterests] = useUserProfile()
 
@@ -224,6 +278,11 @@ export default function ProfileScreen({
         setHasAdvisorRequestPermission(
           permissionChecker.canAccess("advisory.advisor.view_requests")
         )
+        setCanReceiveAdvisorRequests(
+          permissionChecker.canAccess(
+            `advisory.${permissions.advisory.canReceiveAdvisorRequest}`
+          )
+        )
       }
     }
     checkAvailabilityPermission()
@@ -235,7 +294,14 @@ export default function ProfileScreen({
     const fetchSlots = async () => {
       const res = await getMentorAvailability(user.unique_id)
       if (res?.success && res.data) {
-        setMentorSlots(res.data.filter((s) => s.is_active))
+        setMentorSlots(
+          res.data.map((s) => ({
+            id: s.id,
+            date: s.repeat_start_date,
+            repeat_type: s.repeat_type,
+            repeat_end_date: s.repeat_end_date
+          }))
+        )
       }
     }
     fetchSlots()
@@ -407,7 +473,98 @@ export default function ProfileScreen({
     }
   }, [isMyProfile])
 
-  console.log(profile?.verified, "profileData")
+  const fypCard = isStudent ? (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center justify-between">
+          FYP & Learning Goals
+          {isMyProfile && (
+            <EditFypInfoModal
+              user={user}
+              profile={profile as SelectProfile}
+              setProfile={setProfile}
+            />
+          )}
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        <div className="flex items-center gap-3">
+          <FlameKindling className="h-4 w-4 text-muted-foreground flex-shrink-0" />
+          <div className="min-w-0">
+            <p className="text-xs text-muted-foreground">FYP Status</p>
+            <p className="text-sm font-medium break-words">
+              {profile?.fyp_status || "—"}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-start gap-3">
+          <Target className="h-4 w-4 text-muted-foreground mt-0.5 flex-shrink-0" />
+          <div className="min-w-0">
+            <p className="text-xs text-muted-foreground">Learning Goals</p>
+            <p className="text-sm font-medium break-words whitespace-pre-wrap">
+              {profile?.learning_goals || "—"}
+            </p>
+          </div>
+        </div>
+      </CardContent>
+    </Card>
+  ) : null
+
+  const activeSpacesCard =
+    isMyProfile && activeSpaces.length > 0 ? (
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <LayoutGrid className="h-4 w-4" />
+            Active Spaces
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-2">
+          {activeSpaces.slice(0, 3).map((space) => (
+            <Link
+              key={space.id}
+              href={`/mentorship/spaces/${encodeURIComponent(space.space_slug)}`}
+              className="flex items-center justify-between gap-2 rounded-md border px-3 py-2 text-sm font-medium hover:bg-accent hover:text-accent-foreground transition-colors"
+            >
+              <span className="truncate">{space.space_name}</span>
+              <ArrowRight className="h-3.5 w-3.5 flex-shrink-0" />
+            </Link>
+          ))}
+
+          <Link href="/mentorship/spaces" className="w-full">
+            <Button variant="outline" className="w-full mt-2" size="sm">
+              Show All Spaces
+            </Button>
+          </Link>
+        </CardContent>
+      </Card>
+    ) : null
+
+  const engagementsCard = isMyProfile ? (
+    <EngagementsSection activeOnly={isStudent} />
+  ) : null
+
+  // hideWhenComplete is student-only for now (SW-601 step 2): students hide the
+  // card at 100%, other roles keep the existing collapsed-at-100% behavior.
+  const profileCompleteCard = isMyProfile ? (
+    <ProfileCompletionCard
+      user={displayUser}
+      profile={displayUser?.profile as SelectProfile}
+      skills={profileSkills}
+      interests={profileInterests}
+      isMentor={hasAvailabilityPermission}
+      hasAvailability={isAvailable}
+      hideWhenComplete={isStudent}
+      onProfileUpdated={(payload) => {
+        if (payload.profile) {
+          setProfile(
+            (prev) => ({ ...prev, ...payload.profile }) as SelectProfile
+          )
+        }
+      }}
+    />
+  ) : null
 
   return (
     <>
@@ -453,10 +610,12 @@ export default function ProfileScreen({
               handleCopyUrl={handleCopyUrl}
               onFileChange={handleFileChange}
               isMyProfile={isMyProfile}
+              showVerifyIdentity={!!isMyProfile && !profile?.verified}
+              onVerifyIdentity={() => setIsVerifyIdentityOpen(true)}
             />
 
             {/* Trust Engine Section  */}
-            {isFeatureEnable && (
+            {isFeatureEnable && canSeeTrustEngine && (
               <TrustEngineCard user={user} isMyProfile={isMyProfile} />
             )}
 
@@ -534,9 +693,11 @@ export default function ProfileScreen({
                               )}
                             </span>
                           </div>
-                          <p className="mt-2 text-sm">
-                            {recommendation.content}
-                          </p>
+                          {recommendation.content?.trim() && (
+                            <p className="mt-2 text-sm">
+                              {recommendation.content}
+                            </p>
+                          )}
                         </div>
                       </div>
                     ))
@@ -561,7 +722,7 @@ export default function ProfileScreen({
           {/* Right Column */}
           <div className="space-y-4 sm:space-y-6">
             {/* Your Standing Card */}
-            {isFeatureEnable && (
+            {isFeatureEnable && canSeeTrustEngine && (
               <Card className="p-4 sm:p-6 spark-gradient-panel-bg">
                 <CardTitle className="font-semibold text-foreground mb-4 flex items-center gap-2">
                   {isMyProfile ? "Your Standing" : "Standing"}
@@ -587,26 +748,9 @@ export default function ProfileScreen({
               </Card>
             )}
 
-            {/* Profile Completion Card */}
-
-            {isMyProfile && (
-              <ProfileCompletionCard
-                user={displayUser}
-                profile={displayUser?.profile as SelectProfile}
-                skills={profileSkills}
-                interests={profileInterests}
-                isMentor={hasAvailabilityPermission}
-                hasAvailability={isAvailable}
-                onProfileUpdated={(payload) => {
-                  if (payload.profile) {
-                    setProfile(
-                      (prev) =>
-                        ({ ...prev, ...payload.profile }) as SelectProfile
-                    )
-                  }
-                }}
-              />
-            )}
+            {/* Profile Completion Card — stays here for non-students; for
+                students it moves into the student-ordered block below. */}
+            {!isStudent && profileCompleteCard}
 
             {/* Email Verification Card */}
             {isMyProfile && !profile?.verified ? (
@@ -623,6 +767,28 @@ export default function ProfileScreen({
                   </CardTitle>
                 </CardHeader>
                 <CardContent>
+                  {canReceiveAdvisorRequests && (
+                    <div className="flex items-start justify-between gap-3 mb-3">
+                      <div className="space-y-1">
+                        <Label
+                          htmlFor="provide-advisory"
+                          className="text-sm font-medium"
+                        >
+                          Provide Advisory
+                        </Label>
+                        <p className="text-xs text-muted-foreground">
+                          You won&apos;t receive advisory requests when this
+                          option is turned off.
+                        </p>
+                      </div>
+                      <Switch
+                        id="provide-advisory"
+                        checked={profile?.provide_advisory ?? false}
+                        disabled={savingProvideAdvisory}
+                        onCheckedChange={handleProvideAdvisoryChange}
+                      />
+                    </div>
+                  )}
                   <p className="text-sm text-muted-foreground mb-3">
                     Review and respond to student requests for your advisorship.
                   </p>
@@ -637,45 +803,12 @@ export default function ProfileScreen({
             )}
 
             {isStudent && (
-              <Card>
-                <CardHeader>
-                  <CardTitle className="flex items-center justify-between">
-                    FYP & Learning Goals
-                    {isMyProfile && (
-                      <EditFypInfoModal
-                        user={user}
-                        profile={profile as SelectProfile}
-                        setProfile={setProfile}
-                      />
-                    )}
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-3">
-                  <div className="flex items-center gap-3">
-                    <FlameKindling className="h-4 w-4 text-muted-foreground flex-shrink-0" />
-                    <div className="min-w-0">
-                      <p className="text-xs text-muted-foreground">
-                        FYP Status
-                      </p>
-                      <p className="text-sm font-medium break-words">
-                        {profile?.fyp_status || "—"}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="flex items-start gap-3">
-                    <Target className="h-4 w-4 text-muted-foreground mt-0.5 flex-shrink-0" />
-                    <div className="min-w-0">
-                      <p className="text-xs text-muted-foreground">
-                        Learning Goals
-                      </p>
-                      <p className="text-sm font-medium break-words whitespace-pre-wrap">
-                        {profile?.learning_goals || "—"}
-                      </p>
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
+              <>
+                {engagementsCard}
+                {activeSpacesCard}
+                {profileCompleteCard}
+                {fypCard}
+              </>
             )}
 
             {/* Mentor Info — shown to owner always; to others only when both fields are filled */}
@@ -806,37 +939,10 @@ export default function ProfileScreen({
               )}
 
             {/* Active independent spaces: owned (mentor) or joined as a member (all other roles) */}
-            {isMyProfile && activeSpaces.length > 0 && (
-              <Card>
-                <CardHeader>
-                  <CardTitle className="flex items-center gap-2">
-                    <LayoutGrid className="h-4 w-4" />
-                    Active Spaces
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-2">
-                  {activeSpaces.slice(0, 3).map((space) => (
-                    <Link
-                      key={space.id}
-                      href={`/mentorship/spaces/${encodeURIComponent(space.space_slug)}`}
-                      className="flex items-center justify-between gap-2 rounded-md border px-3 py-2 text-sm font-medium hover:bg-accent hover:text-accent-foreground transition-colors"
-                    >
-                      <span className="truncate">{space.space_name}</span>
-                      <ArrowRight className="h-3.5 w-3.5 flex-shrink-0" />
-                    </Link>
-                  ))}
-
-                  <Link href="/mentorship/spaces" className="w-full">
-                    <Button variant="outline" className="w-full mt-2" size="sm">
-                      Show All Spaces
-                    </Button>
-                  </Link>
-                </CardContent>
-              </Card>
-            )}
+            {!isStudent && activeSpacesCard}
 
             {/* Engagements — shown on own profile for both mentor and mentee */}
-            {isMyProfile && <EngagementsSection />}
+            {!isStudent && engagementsCard}
 
             {/* Education */}
             <Card>
@@ -1079,6 +1185,17 @@ export default function ProfileScreen({
         isChangeCoverImageOpen={isChangeCoverImageOpen}
         setIsChangeCoverImageOpen={setIsChangeCoverImageOpen}
         setUserCoverImage={setCoverImage}
+      />
+
+      <EmailVerificationDialog
+        open={isVerifyIdentityOpen}
+        userId={user.unique_id}
+        onOpenChange={setIsVerifyIdentityOpen}
+        onVerified={() =>
+          setProfile((prev) =>
+            prev ? ({ ...prev, verified: true } as SelectProfile) : prev
+          )
+        }
       />
     </>
   )

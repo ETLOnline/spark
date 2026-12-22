@@ -23,6 +23,13 @@ export const MentorshipReportSchema = z.object({
   availability: z.object({
     total_slots: z.number()
   }),
+  // Unique users with >=1 completed session as mentee (GetEngagedMenteesTotalRaw).
+  // Optional only because snapshots saved before it existed lack it.
+  mentees: z
+    .object({
+      total: z.number()
+    })
+    .optional(),
   sessions: z.object({
     total: z.number(),
     // "completed" comes from profile.total_completed_sessions (same counter

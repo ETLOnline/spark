@@ -1,6 +1,8 @@
 "use client"
 
 import { useCallback, useEffect, useState } from "react"
+import { useAtomValue } from "jotai"
+import { userStore } from "@/src/store/user/userStore"
 import { ChevronRight, Plus } from "lucide-react"
 import { Button } from "@/src/components/ui/button"
 import {
@@ -33,26 +35,27 @@ import {
   CreateSessionRequestAction,
   DeleteSessionRequestsForRemovedSlotAction,
   GetAcceptedSessionRequestsForMentorAction,
-  GetMentorAvailabilityAction,
+  GetMentorAvailabilitySlotsAction,
   GetMySessionRequestsForMentorAction,
   GetPendingSessionRequestsForMentorAction,
   NotifySlotTimeChangedAction,
   ResubmitSessionRequestAction,
-  UpdateAvailabilityAction
+  UpdateAvailabilitySlotsAction
 } from "@/src/server-actions/Mentor/MentorActions"
 import { AuthUserAction } from "@/src/server-actions/User/AuthUserAction"
 import { GetUserRewardBalanceAction } from "@/src/server-actions/Reward/Reward"
 import { getFeatureFlagAction } from "@/src/server-actions/FeatureFlag/FeatureFlag"
 import { toast } from "@/src/hooks/use-toast"
-import { SelectMentorAvailability, SelectSessionRequest } from "@/src/db/schema"
+import { SelectSessionRequest } from "@/src/db/schema"
 import moment from "moment-timezone"
 import {
   DAY_HEADERS,
   DAYS,
+  DEFAULT_TIMEZONE,
   MENTORSHIP_RP_THRESHOLD_ENABLED,
   REPUTATION_POINTS_REWARD_ID
 } from "@/src/utils/constants"
-import { MIN_DURATION_MINS, toMins } from "@/src/utils/time"
+import { MIN_DURATION_MINS, toEndMins, toMins } from "@/src/utils/time"
 import {
   endOfMonth,
   getDurationOptions,
@@ -61,6 +64,7 @@ import {
   getStartTimeOptions,
   getUnavailableRangesForRequest,
   isPastDate,
+  LocalAvailabilitySlot,
   minsToTime,
   nextOccurrence,
   pendingOnlyRequestsFor,
@@ -68,6 +72,9 @@ import {
   RepeatType,
   SessionType
 } from "./mentor-calendar/mentorCalendarUtils"
+import { splitUtcToLocal, toViewerZoneRequest } from "@/src/utils/timezone"
+import Loader from "../../common/Loader/Loader"
+import { LoaderSizes } from "../../common/types/loader-types"
 import { MentorCalendarGrid } from "./mentor-calendar/MentorCalendarGrid"
 import { SlotListItem } from "./mentor-calendar/SlotListItem"
 import { SessionRequestForm } from "./mentor-calendar/SessionRequestForm"
@@ -83,16 +90,28 @@ interface MentorCalendarProps {
   isMyProfile?: boolean
 }
 
-// Stable reference — computed once at module load, not on every render
-const TODAY = moment().startOf("day").toDate()
-
 export function MentorCalendar({
   userId,
   isMyProfile = false
 }: MentorCalendarProps) {
-  const today = TODAY
+  const [today, setToday] = useState(() => moment().startOf("day").toDate())
 
-  const [slots, setSlots] = useState<SelectMentorAvailability[]>([])
+  const [slots, setSlots] = useState<LocalAvailabilitySlot[]>([])
+  // Whoever is looking at the calendar sees slots in THEIR OWN
+  // profile.timezone — the mentor managing their own availability (where
+  // viewer === mentor, so this equals the mentor's zone, matching what
+  // UpdateAvailabilitySlotsAction uses to save), or a mentee browsing a
+  // mentor's slots to book (where this is the mentee's own zone, not the
+  // mentor's — an EST mentor's 9am slot shows as 7pm to a PKT student).
+  // Read from the shared global auth-user atom (not a separate fetch here)
+  // so that changing timezone anywhere in the app — e.g. via the header's
+  // TimezoneSelector, which calls refreshAuthUser() on save — updates this
+  // calendar live, instead of only taking effect after a manual refresh.
+  // isMyProfile or not, "viewer" is always whoever is actually signed in:
+  // when isMyProfile is true, userId IS that signed-in user's own id.
+  const globalAuthUser = useAtomValue(userStore.AuthUser)
+  const viewerTimezone = globalAuthUser?.profile?.timezone || DEFAULT_TIMEZONE
+  const timezoneResolved = !!globalAuthUser
 
   // Popup state
   const [selectedDate, setSelectedDate] = useState<Date | null>(null)
@@ -110,7 +129,9 @@ export function MentorCalendar({
   const [newEnd, setNewEnd] = useState("10:00")
   const [newSession, setNewSession] = useState<SessionType>("1:1")
   const [newRepeat, setNewRepeat] = useState<RepeatType>("weekly")
-  const [newRepeatDays, setNewRepeatDays] = useState<number[]>([today.getDay()])
+  const [newRepeatDays, setNewRepeatDays] = useState<number[]>([
+    moment(today).day()
+  ])
   const [newRepeatEnd, setNewRepeatEnd] = useState("")
   const [slotError, setSlotError] = useState("")
   const [saving, setSaving] = useState(false)
@@ -126,7 +147,7 @@ export function MentorCalendar({
   const [viewerRp, setViewerRp] = useState(0)
   const [myRequests, setMyRequests] = useState<SelectSessionRequest[]>([])
   const [requestFormSlot, setRequestFormSlot] =
-    useState<SelectMentorAvailability | null>(null)
+    useState<LocalAvailabilitySlot | null>(null)
   const [requestStartTime, setRequestStartTime] = useState("")
   const [requestDuration, setRequestDuration] = useState(60)
   const [requestTopic, setRequestTopic] = useState("")
@@ -161,8 +182,12 @@ export function MentorCalendar({
     RequestWithOptionalMentee[] | null
   >(null)
 
-  const [, , , getAvailability] = useServerAction(GetMentorAvailabilityAction)
-  const [, , , updateAvailability] = useServerAction(UpdateAvailabilityAction)
+  const [, , , getAvailability] = useServerAction(
+    GetMentorAvailabilitySlotsAction
+  )
+  const [, , , updateAvailability] = useServerAction(
+    UpdateAvailabilitySlotsAction
+  )
   const [, , , notifySlotTimeChanged] = useServerAction(
     NotifySlotTimeChangedAction
   )
@@ -201,29 +226,90 @@ export function MentorCalendar({
 
   const loadSlots = useCallback(async () => {
     const res = await getAvailability(userId)
-    if (res?.success) setSlots((res.data ?? []).filter((s) => s.is_active))
+    if (res?.success) {
+      // Canonical, zone-invariant values — the slot's OWN timezone (snapshot
+      // from when it was saved), not the viewer's. This is the "floating
+      // local time" (e.g. "09:00 America/New_York") a recurring slot
+      // actually represents; getSlotsForDate/resolveSlotForDate recompute
+      // the correct, DST-adjusted, viewer-zone time PER OCCURRENCE from
+      // these canonical values — reusing one frozen viewer-zone conversion
+      // for every occurrence (what this used to do) is exactly what breaks
+      // across DST transitions.
+      setSlots(
+        (res.data ?? []).map((s) => {
+          const tz = s.timezone || DEFAULT_TIMEZONE
+          const start = splitUtcToLocal(s.start_time, tz)
+          const end = splitUtcToLocal(s.end_time, tz)
+          return {
+            ...s,
+            date: start.date,
+            start_time: start.time,
+            end_time: end.time,
+            start_time_utc: s.start_time,
+            end_time_utc: s.end_time
+          }
+        })
+      )
+    }
   }, [userId])
+
+  // Pins every ambient (zone-less) moment()/Date computation in this whole
+  // subtree — the calendar grid, "today", day-of-week/recurrence matching in
+  // mentorCalendarUtils.ts — to the resolved viewer's own zone, so they agree
+  // with slot.date/slot.start_time (already converted via this same
+  // viewerTimezone). Without this, "today"/"which day is this cell" would
+  // silently use the browser's actual ambient zone instead, which only
+  // matches viewerTimezone by coincidence. Reset on unmount so this doesn't
+  // leak into other pages sharing the same moment module instance.
+  useEffect(() => {
+    moment.tz.setDefault(viewerTimezone)
+    setToday(moment().startOf("day").toDate())
+    return () => {
+      moment.tz.setDefault()
+    }
+  }, [viewerTimezone])
 
   useEffect(() => {
+    if (!timezoneResolved) return
     loadSlots()
-  }, [loadSlots])
+  }, [loadSlots, timezoneResolved])
 
+  // Every session_request is re-expressed in viewerTimezone here, once, right
+  // after fetching — the slot occurrences these get compared against
+  // (getBookedRangesForSlot, myPendingRequestFor, etc.) are already resolved
+  // to viewerTimezone via getSlotsForDate/resolveSlotForDate, so without this
+  // a request's own zone-frozen legacy time (whatever zone was active when
+  // IT was created) would get compared directly against a DIFFERENT zone's
+  // wall-clock digits — the same cross-zone bug the slot overlap check had.
   const loadMyRequests = useCallback(async () => {
     const myRequestRes = await getMyRequests(userId)
-    if (myRequestRes?.success) setMyRequests(myRequestRes.data ?? [])
-  }, [userId])
+    if (myRequestRes?.success)
+      setMyRequests(
+        (myRequestRes.data ?? []).map((r) =>
+          toViewerZoneRequest(r, viewerTimezone)
+        )
+      )
+  }, [userId, viewerTimezone])
 
   const loadAcceptedRequests = useCallback(async () => {
     const res = await getAcceptedRequests(userId)
     if (res?.success)
-      setAcceptedRequests((res.data as SelectSessionRequest[]) ?? [])
-  }, [userId])
+      setAcceptedRequests(
+        ((res.data as SelectSessionRequest[]) ?? []).map((r) =>
+          toViewerZoneRequest(r, viewerTimezone)
+        )
+      )
+  }, [userId, viewerTimezone])
 
   const loadMentorPendingRequests = useCallback(async () => {
     const res = await getMentorPendingRequests(userId)
     if (res?.success)
-      setMentorPendingRequests((res.data as RequestWithOptionalMentee[]) ?? [])
-  }, [userId])
+      setMentorPendingRequests(
+        ((res.data as RequestWithOptionalMentee[]) ?? []).map((r) =>
+          toViewerZoneRequest(r, viewerTimezone)
+        )
+      )
+  }, [userId, viewerTimezone])
 
   useEffect(() => {
     loadAcceptedRequests()
@@ -269,7 +355,7 @@ export function MentorCalendar({
     setNewEnd("10:00")
     setNewSession("1:1")
     setNewRepeat("weekly")
-    setNewRepeatDays([date.getDay()])
+    setNewRepeatDays([moment(date).day()])
     setNewRepeatEnd(endOfMonth(dateStr))
     setSlotError("")
   }
@@ -277,7 +363,8 @@ export function MentorCalendar({
   const openPopup = (date: Date) => {
     if (
       !isMyProfile &&
-      (getSlotsForDate(slots, date).length === 0 || isPastDate(date))
+      (getSlotsForDate(slots, date, viewerTimezone).length === 0 ||
+        isPastDate(date))
     )
       return
     setSelectedDate(date)
@@ -311,7 +398,7 @@ export function MentorCalendar({
   }
 
   /** Edits the whole recurring series (or the sole date of a one-off slot). */
-  const openEditSlot = (slot: SelectMentorAvailability) => {
+  const openEditSlot = (slot: LocalAvailabilitySlot) => {
     setNewDate(slot.date)
     setNewStart(slot.start_time)
     setNewEnd(slot.end_time)
@@ -329,14 +416,14 @@ export function MentorCalendar({
 
   /** Edits only the single occurrence on `date`, splitting it out of the
    * recurring series so the rest of the series is unaffected. */
-  const openEditOccurrence = (slot: SelectMentorAvailability, date: Date) => {
+  const openEditOccurrence = (slot: LocalAvailabilitySlot, date: Date) => {
     const occStr = moment(date).format("YYYY-MM-DD")
     setNewDate(occStr)
     setNewStart(slot.start_time)
     setNewEnd(slot.end_time)
     setNewSession(slot.session_type as SessionType)
     setNewRepeat("none")
-    setNewRepeatDays([date.getDay()])
+    setNewRepeatDays([moment(date).day()])
     setNewRepeatEnd("")
     setSlotError("")
     setEditingSlotId(slot.id)
@@ -360,11 +447,10 @@ export function MentorCalendar({
       setSlotError("Cannot add availability in the past")
       return
     }
-    if (toMins(newEnd) <= toMins(newStart)) {
-      setSlotError("End time must be after start time")
-      return
-    }
-    if (toMins(newEnd) - toMins(newStart) < MIN_DURATION_MINS) {
+    // toEndMins rolls newEnd onto the next day when it's earlier than
+    // newStart, so a slot crossing midnight (e.g. 11:30 PM-12:00 AM) is
+    // treated as a valid short duration rather than an invalid negative one.
+    if (toEndMins(newEnd, newStart) - toMins(newStart) < MIN_DURATION_MINS) {
       setSlotError(`Minimum ${MIN_DURATION_MINS} minutes`)
       return
     }
@@ -378,57 +464,57 @@ export function MentorCalendar({
       ? slots.filter((s) => s.id !== editingSlotId)
       : slots
 
-    // Overlap check — slots conflict if they share a day, overlapping times, AND overlapping date ranges
-    const timesOverlap = (s: SelectMentorAvailability) =>
-      toMins(newStart) < toMins(s.end_time) &&
-      toMins(s.start_time) < toMins(newEnd)
+    // Overlap check — walks every calendar date (in the mentor's OWN current
+    // zone, same as newDate/newStart/newEnd) the new slot would occupy, and
+    // resolves each existing slot's occurrence on that exact date via
+    // getSlotsForDate — the same zone-aware, DST-correct per-occurrence
+    // resolution used everywhere else a slot is matched against a date.
+    // Comparing s.date/s.start_time directly (each slot's OWN canonical
+    // zone, which can differ slot-to-slot) against raw newDate/newStart
+    // wall-clock digits is wrong: two slots saved in different zones can
+    // share identical wall-clock digits while being many hours apart in
+    // real time, or vice versa — only a per-occurrence, same-zone
+    // resolution can tell them apart correctly.
+    const newLast =
+      newRepeat !== "none" ? newRepeatEnd || endOfMonth(newDate) : newDate
 
-    const dayOverlaps = (s: SelectMentorAvailability, dow: number) => {
-      const sDow = moment(s.date, "YYYY-MM-DD").day()
-      if (s.repeat_type === "daily") return true
-      if (s.repeat_type === "none") {
-        if (newRepeat === "none") return s.date === newDate
-        if (newRepeat === "daily") return true
-        if (newRepeat === "weekly") return sDow === dow
-      }
-      if (s.repeat_type === "weekly") {
-        if (newRepeat === "none")
-          return sDow === moment(newDate, "YYYY-MM-DD").day()
-        if (newRepeat === "daily") return true
-        if (newRepeat === "weekly") return sDow === dow
-      }
-      return false
+    const occursOn = (dateStr: string) => {
+      if (newRepeat === "none") return dateStr === newDate
+      if (dateStr < newDate) return false
+      if (newRepeat === "daily") return true
+      return newRepeatDays.includes(moment(dateStr, "YYYY-MM-DD").day())
     }
 
-    const dateRangesOverlap = (s: SelectMentorAvailability, dow: number) => {
-      const existingStart = s.date
-      // A one-time slot only occupies its own date — it doesn't repeat, so
-      // it must not be treated as extending indefinitely into the future.
-      const existingEnd =
-        s.repeat_type === "none" ? s.date : (s.repeat_end_date ?? "9999-12-31")
-      const newFirst =
-        newRepeat === "weekly" ? nextOccurrence(newDate, dow) : newDate
-      const newLast =
-        newRepeat !== "none" ? newRepeatEnd || endOfMonth(newDate) : newDate
-      return newFirst <= existingEnd && existingStart <= newLast
+    const conflictingDows = new Set<number>()
+    let cursor = moment(newDate, "YYYY-MM-DD")
+    const lastCursor = moment(newLast, "YYYY-MM-DD")
+    while (!cursor.isAfter(lastCursor)) {
+      const dateStr = cursor.format("YYYY-MM-DD")
+      if (occursOn(dateStr)) {
+        const conflictsThisDay = getSlotsForDate(
+          otherSlots,
+          cursor.toDate(),
+          viewerTimezone
+        ).some(
+          (s) =>
+            toMins(newStart) < toEndMins(s.end_time, s.start_time) &&
+            toMins(s.start_time) < toEndMins(newEnd, newStart)
+        )
+        if (conflictsThisDay) conflictingDows.add(cursor.day())
+      }
+      cursor = cursor.clone().add(1, "day")
     }
-
-    const hasConflict = (dow: number) =>
-      otherSlots.some(
-        (s) =>
-          dayOverlaps(s, dow) && timesOverlap(s) && dateRangesOverlap(s, dow)
-      )
 
     if (newRepeat === "weekly") {
       const conflicting = newRepeatDays
-        .filter((dow) => hasConflict(dow))
+        .filter((dow) => conflictingDows.has(dow))
         .map((dow) => DAY_HEADERS[dow])
       if (conflicting.length > 0) {
         setSlotError(`Overlapping slot exists for: ${conflicting.join(", ")}`)
         return
       }
     } else {
-      if (hasConflict(moment(newDate, "YYYY-MM-DD").day())) {
+      if (conflictingDows.size > 0) {
         setSlotError("This slot overlaps with an existing one")
         return
       }
@@ -527,7 +613,7 @@ export function MentorCalendar({
 
   const cancelTimeChange = () => setTimeChangeGate(null)
 
-  const openRequestForm = (slot: SelectMentorAvailability) => {
+  const openRequestForm = (slot: LocalAvailabilitySlot) => {
     setRequestTopic("")
     setRequestDescription("")
     setRequestRecurring(false)
@@ -550,7 +636,7 @@ export function MentorCalendar({
   }
 
   const confirmSuggestedSlot = async (
-    slot: SelectMentorAvailability,
+    slot: LocalAvailabilitySlot,
     requestId: number
   ) => {
     if (!selectedDate) return
@@ -627,20 +713,26 @@ export function MentorCalendar({
     }
   }
 
-  const serializeSlots = (list: SelectMentorAvailability[]) =>
+  // Carries each slot's OWN timezone (snapshotted when it was saved) through
+  // to the server, instead of letting the save path reconvert start_time/
+  // end_time via the mentor's CURRENT profile.timezone — which would
+  // silently shift an unedited slot's real-world time if the mentor's zone
+  // has changed since it was last saved (see LocalAvailabilitySlot).
+  const serializeSlots = (list: LocalAvailabilitySlot[]) =>
     list.map((s) => ({
       date: s.date,
       start_time: s.start_time,
       end_time: s.end_time,
       session_type: s.session_type,
       repeat_type: s.repeat_type,
-      repeat_end_date: s.repeat_end_date ?? null
+      repeat_end_date: s.repeat_end_date ?? null,
+      timezone: s.timezone
     }))
 
   /** Splits a recurring series around `date`, returning the serialized
    * before/after remnants that keep every other occurrence intact. */
   const splitSeriesExcludingDate = (
-    slot: SelectMentorAvailability,
+    slot: LocalAvailabilitySlot,
     date: Date
   ) => {
     const dow = moment(slot.date, "YYYY-MM-DD").day()
@@ -664,7 +756,8 @@ export function MentorCalendar({
         end_time: slot.end_time,
         session_type: slot.session_type,
         repeat_type: slot.repeat_type,
-        repeat_end_date: prevStr
+        repeat_end_date: prevStr,
+        timezone: slot.timezone
       })
     }
 
@@ -677,7 +770,8 @@ export function MentorCalendar({
         end_time: slot.end_time,
         session_type: slot.session_type,
         repeat_type: slot.repeat_type,
-        repeat_end_date: originalEnd
+        repeat_end_date: originalEnd,
+        timezone: slot.timezone
       })
     }
 
@@ -703,7 +797,8 @@ export function MentorCalendar({
       end_time: slot.end_time,
       session_type: slot.session_type,
       repeat_type: "none" as RepeatType,
-      repeat_end_date: null
+      repeat_end_date: null,
+      timezone: slot.timezone
     }))
 
     const remaining = serializeSlots(slots.filter((s) => s.id !== slotId))
@@ -822,17 +917,26 @@ export function MentorCalendar({
   // ── Derived values ────────────────────────────────────────────────────────────
 
   const slotsForSelected = selectedDate
-    ? getSlotsForDate(slots, selectedDate)
+    ? getSlotsForDate(slots, selectedDate, viewerTimezone)
     : []
-  const selectedDayName = selectedDate ? DAYS[selectedDate.getDay()] : ""
+  const selectedDayName = selectedDate ? DAYS[moment(selectedDate).day()] : ""
 
   // ── Render ────────────────────────────────────────────────────────────────────
+
+  if (!timezoneResolved) {
+    return (
+      <div className="flex items-center justify-center h-full">
+        <Loader size={LoaderSizes.xl} />
+      </div>
+    )
+  }
 
   return (
     <div className="flex flex-col h-full overflow-hidden">
       <MentorCalendarGrid
         today={today}
         slots={slots}
+        viewerTimezone={viewerTimezone}
         isMyProfile={isMyProfile}
         myRequests={myRequests}
         bookedRequests={acceptedRequests}
@@ -861,7 +965,7 @@ export function MentorCalendar({
           </SheetHeader>
 
           <div className="flex-1 overflow-y-auto px-5 pb-3 space-y-3">
-            {isMyProfile && (
+            {isMyProfile && selectedDate && !isPastDate(selectedDate) && (
               <Button
                 variant="outline"
                 className="w-full h-9 text-sm rounded-lg"

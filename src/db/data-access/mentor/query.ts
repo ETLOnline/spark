@@ -8,6 +8,7 @@ import {
   gte,
   ilike,
   inArray,
+  isNotNull,
   isNull,
   lte,
   ne,
@@ -19,9 +20,10 @@ import {
 } from "drizzle-orm"
 import { alias } from "drizzle-orm/pg-core"
 import { db } from "../.."
-import { recurrencesOverlap, toMins } from "@/src/utils/time"
+import { recurrencesOverlap, toEndMins, toMins } from "@/src/utils/time"
+import { splitUtcToLocal, toUtcStorage } from "@/src/utils/timezone"
 import {
-  mentorAvailabilityTable,
+  mentorAvailabilitySlotsTable,
   mentorshipFeedbackTable,
   profileTable,
   sessionRequestsTable,
@@ -32,32 +34,18 @@ import {
   userTagsTable,
   usersTable
 } from "../../schema"
-import { permissions } from "@/src/utils/constants"
+import { ENGAGED_MENTEES_PAGE_LIMIT } from "@/src/utils/constants"
+import { DEFAULT_TIMEZONE, permissions } from "@/src/utils/constants"
 import { getRoleIdsWithPermission } from "../permissions/query"
 import {
   MentorListFilters,
   RawAvailabilitySlotRow,
+  RawEngagedMenteeRow,
   RawMentorListRow,
   RawSessionListRow,
   SessionListFilters,
   SessionListStatusFilter
 } from "@/src/types/Mentorship/Mentorship"
-
-export interface MentorAvailabilitySlotInput {
-  date: string
-  start_time: string
-  end_time: string
-  session_type: string
-  repeat_type: string
-  repeat_end_date?: string | null
-}
-
-export async function GetMentorAvailability(mentorId: string) {
-  return await db
-    .select()
-    .from(mentorAvailabilityTable)
-    .where(eq(mentorAvailabilityTable.mentor_id, mentorId))
-}
 
 export async function RecalculateMentorActiveStatus(mentorId: string) {
   await db
@@ -67,35 +55,61 @@ export async function RecalculateMentorActiveStatus(mentorId: string) {
         (${profileTable.professional_title} is not null and trim(${profileTable.professional_title}) <> '')
         and (${profileTable.company} is not null and trim(${profileTable.company}) <> '')
         and exists (
-          select 1 from ${mentorAvailabilityTable}
-          where ${mentorAvailabilityTable.mentor_id} = ${profileTable.user_id}
+          select 1 from ${mentorAvailabilitySlotsTable}
+          where ${mentorAvailabilitySlotsTable.mentor_id} = ${profileTable.user_id}
         )
       `
     })
     .where(eq(profileTable.user_id, mentorId))
 }
 
+/**
+ * mentor_availability_slots — the UTC-correct replacement for
+ * mentor_availability (see schema.ts). start_time/end_time here are already
+ * expected to be fully-converted UTC datetime strings — conversion from the
+ * mentor's local input happens in the server action, not here.
+ */
+export interface MentorAvailabilitySlotPayload {
+  start_time: string
+  end_time: string
+  session_type: string
+  repeat_type: string
+  repeat_start_date: string
+  repeat_end_date?: string | null
+  /** The mentor's profile.timezone at the moment this slot is written —
+   * snapshotted so repeat_start_date/repeat_end_date (naive local dates)
+   * stay interpretable even if the mentor later changes their zone. */
+  timezone: string
+}
+
+export async function GetMentorAvailabilitySlots(mentorId: string) {
+  return await db
+    .select()
+    .from(mentorAvailabilitySlotsTable)
+    .where(eq(mentorAvailabilitySlotsTable.mentor_id, mentorId))
+}
+
 /** Replace all slots for a mentor atomically (delete + reinsert in one transaction). */
-export async function ReplaceMentorAvailability(
+export async function ReplaceMentorAvailabilitySlots(
   mentorId: string,
-  slots: MentorAvailabilitySlotInput[]
+  slots: MentorAvailabilitySlotPayload[]
 ) {
   await db.transaction(async (tx) => {
     await tx
-      .delete(mentorAvailabilityTable)
-      .where(eq(mentorAvailabilityTable.mentor_id, mentorId))
+      .delete(mentorAvailabilitySlotsTable)
+      .where(eq(mentorAvailabilitySlotsTable.mentor_id, mentorId))
 
     if (slots.length > 0) {
-      await tx.insert(mentorAvailabilityTable).values(
+      await tx.insert(mentorAvailabilitySlotsTable).values(
         slots.map((slot) => ({
           mentor_id: mentorId,
-          date: slot.date,
           start_time: slot.start_time,
           end_time: slot.end_time,
           session_type: slot.session_type,
           repeat_type: slot.repeat_type,
+          repeat_start_date: slot.repeat_start_date,
           repeat_end_date: slot.repeat_end_date ?? null,
-          is_active: true
+          timezone: slot.timezone
         }))
       )
     }
@@ -108,6 +122,10 @@ export interface GetMentorFilters {
   isActive?: boolean
   availabilityFrom?: string
   availabilityTo?: string
+  /** IANA zone the searching user's browser is in — needed to interpret
+   * availabilityFrom/availabilityTo, which arrive as zone-less local
+   * wall-clock digits. Defaults to DEFAULT_TIMEZONE if not provided. */
+  availabilityTimezone?: string
   searchedItem?: string
   skills?: string[]
   interests?: string[]
@@ -170,68 +188,173 @@ const buildTagCondition = (tagType: "skill" | "interest", tags?: string[]) => {
   )
 }
 
+/**
+ * availabilityFrom/availabilityTo arrive as "YYYY-MM-DDTHH:mm" from a plain
+ * `<input type="datetime-local">` on the Find-a-Mentor page — wall-clock
+ * digits in the SEARCHING user's own browser zone, with no zone embedded.
+ * mentor_availability_slots.start_time/end_time are real UTC datetime
+ * strings ("YYYY-MM-DD HH:mm:ss.SSSSSS+00"), so the local input is converted
+ * here (via the searching user's own timezone) before comparing — comparing
+ * the raw local digits directly against UTC ones would be off by exactly
+ * that user's UTC offset.
+ */
+const toUtcComparable = (datetimeLocal: string, timezone: string) => {
+  const [date, time] = datetimeLocal.split("T")
+  return toUtcStorage(date, time, timezone)
+}
+
 const buildAvailabilityCondition = (
   availabilityFrom?: string,
-  availabilityTo?: string
+  availabilityTo?: string,
+  availabilityTimezone: string = DEFAULT_TIMEZONE
 ) => {
   if (!availabilityFrom && !availabilityTo) return undefined
 
-  const slotStart = sql<string>`${mentorAvailabilityTable.date} || 'T' || ${mentorAvailabilityTable.start_time}`
-  const slotEnd = sql<string>`${mentorAvailabilityTable.date} || 'T' || ${mentorAvailabilityTable.end_time}`
+  const slotStart = mentorAvailabilitySlotsTable.start_time
+  const slotEnd = mentorAvailabilitySlotsTable.end_time
+  const from = availabilityFrom
+    ? toUtcComparable(availabilityFrom, availabilityTimezone)
+    : undefined
+  const to = availabilityTo
+    ? toUtcComparable(availabilityTo, availabilityTimezone)
+    : undefined
 
   const noneClause = and(
-    eq(mentorAvailabilityTable.repeat_type, "none"),
-    availabilityFrom ? gte(slotEnd, availabilityFrom) : undefined,
-    availabilityTo ? lte(slotStart, availabilityTo) : undefined
+    eq(mentorAvailabilitySlotsTable.repeat_type, "none"),
+    from ? gte(slotEnd, from) : undefined,
+    to ? lte(slotStart, to) : undefined
   )
 
   const recurClause = and(
-    inArray(mentorAvailabilityTable.repeat_type, ["daily", "weekly"]),
-    availabilityFrom ? gte(slotEnd, availabilityFrom) : undefined,
-    availabilityTo ? lte(slotStart, availabilityTo) : undefined,
+    inArray(mentorAvailabilitySlotsTable.repeat_type, ["daily", "weekly"]),
+    from ? gte(slotEnd, from) : undefined,
+    to ? lte(slotStart, to) : undefined,
     availabilityFrom
       ? or(
-          isNull(mentorAvailabilityTable.repeat_end_date),
-          gte(mentorAvailabilityTable.repeat_end_date, availabilityFrom)
+          isNull(mentorAvailabilitySlotsTable.repeat_end_date),
+          gte(mentorAvailabilitySlotsTable.repeat_end_date, availabilityFrom)
         )
       : undefined
   )
 
   return buildExistsCondition(
     db
-      .select({ id: mentorAvailabilityTable.id })
-      .from(mentorAvailabilityTable)
+      .select({ id: mentorAvailabilitySlotsTable.id })
+      .from(mentorAvailabilitySlotsTable)
       .where(
         and(
-          eq(mentorAvailabilityTable.mentor_id, userRolesTable.user_id),
-          eq(mentorAvailabilityTable.is_active, true),
+          eq(mentorAvailabilitySlotsTable.mentor_id, userRolesTable.user_id),
           or(noneClause, recurClause)
         )
       )
   )
 }
 
+// ── Session groups (one group session = one session) ───────────────────────
+// A group session is stored as one session_requests row per mentee, but it
+// is ONE session. These helpers collapse those rows into one "session group":
+// accepted group rows sharing mentor, availability slot, date and start time
+// (the same grouping GetEngagementsAction / GetSessionRequestsBySlot use).
+// Every other row — a 1:1, or a group request not accepted yet — is its own
+// group, so for those nothing changes.
+//
+// A session group is COMPLETED when it was accepted, the mentor confirmed
+// attendance, the mentor submitted feedback (a mentor's group feedback is
+// saved on just one of the rows) and EVERY mentee submitted feedback.
+// For a 1:1 this is exactly the previous per-row rule.
+
+/** Key identifying a row's session group. `sr` is a code-constant SQL alias. */
+const sessionGroupKeySql = (sr: string) => `case
+  when ${sr}.session_type = 'group'
+    and ${sr}.status = 'accepted'
+    and ${sr}.availability_slot_id is not null
+  then concat_ws('|', 'g', ${sr}.mentor_id, ${sr}.availability_slot_id, ${sr}.session_date, ${sr}.start_time)
+  else concat_ws('|', 'r', ${sr}.id)
+end`
+
 /**
- * Live count, same condition as buildSessionCompletedCondition below and
- * GetMentorSessionTotalsRaw/GetMentorRankingRaw (reporting/mentorship/query.ts)
- * — not profile.total_completed_sessions, a separately-maintained counter
- * that can drift from what actually satisfies this condition.
+ * One row per session group: `id` is the group's first session_requests row
+ * (used for links), plus completion and ratings for the whole group.
+ * `where` optionally filters the underlying rows (alias `sr`) before grouping.
+ * Used by the admin Sessions table (GetSessionsList), the Mentorship
+ * sessions KPI / chart (GetMentorSessionTotalsRaw) and the Mentor
+ * Leaderboard (GetMentorRankingRaw), so they always agree.
+ */
+export const sessionGroupsSql = (where?: SQL) => sql`(
+  select
+    min(sr.id) as id,
+    ${sql.raw(sessionGroupKeySql("sr"))} as group_key,
+    sr.mentor_id,
+    min(sr.session_date) as session_date,
+    min(sr.start_time) as start_time,
+    min(sr.end_time) as end_time,
+    min(sr.session_type) as session_type,
+    count(*) as mentee_count,
+    bool_and(sr.status = 'rejected') as is_rejected,
+    (
+      bool_or(sr.status = 'accepted')
+      and bool_or(sr.attendee_confirmations ? sr.mentor_id)
+      and bool_or(exists (
+        select 1 from mentorship_feedback mf
+        where mf.session_request_id = sr.id and mf.submitted_by = sr.mentor_id
+      ))
+      -- every mentee of the session gave feedback
+      and bool_and(exists (
+        select 1 from mentorship_feedback mf
+        where mf.session_request_id = sr.id and mf.submitted_by = sr.mentee_id
+      ))
+    ) as is_completed,
+    max((
+      select mf.rating from mentorship_feedback mf
+      where mf.session_request_id = sr.id and mf.submitted_by = sr.mentor_id
+      order by mf.id limit 1
+    )) as mentor_rating,
+    -- average of the mentees' ratings (just the one rating for a 1:1)
+    round(avg((
+      select mf.rating from mentorship_feedback mf
+      where mf.session_request_id = sr.id and mf.submitted_by = sr.mentee_id
+      order by mf.id limit 1
+    )), 1) as mentee_rating
+  from session_requests sr
+  ${where ? sql`where ${where}` : sql``}
+  group by sr.mentor_id, ${sql.raw(sessionGroupKeySql("sr"))}
+)`
+
+/**
+ * Per-row condition for a query over session_requests: true when the row's
+ * session group (see sessionGroupsSql) is completed. For a group session
+ * every mentee row counts only once the WHOLE group is completed; a 1:1 is
+ * its own group, so it keeps the old per-row rule. Same rule as the Sessions
+ * list / KPI / leaderboard.
+ * `row` is the outer table's alias — a code constant, and NOT "sr" (that
+ * alias is used inside sessionGroupsSql).
+ */
+export const sessionRowInCompletedGroupSql = (
+  row: string = "session_requests"
+) => sql`exists (
+  select 1
+  from ${sessionGroupsSql(sql`sr.mentor_id = ${sql.raw(row)}.mentor_id`)} g
+  where g.group_key = ${sql.raw(sessionGroupKeySql(row))}
+    and not g.is_rejected
+    and g.is_completed
+)`
+
+/**
+ * Live count of a mentor's completed sessions, per session group (see
+ * sessionGroupsSql): a group session (one session_requests row per mentee)
+ * counts once, and is completed only when the mentor confirmed, the mentor
+ * gave feedback and EVERY mentee gave feedback. Same rule and counting as the
+ * admin Sessions list, GetMentorSessionTotalsRaw and GetMentorRankingRaw
+ * (reporting/mentorship/query.ts), so the Mentors list, Find a Mentor, the
+ * KPI and the leaderboard always agree. Not profile.total_completed_sessions,
+ * a separately-maintained counter that can drift from this condition.
  */
 const completedSessionsCountFragment = (
   mentorIdColumn: SQLWrapper
 ) => sql<number>`(
-  select count(*) from session_requests csr
-  where csr.mentor_id = ${mentorIdColumn}
-    and csr.status = 'accepted'
-    and (csr.attendee_confirmations ? csr.mentor_id)
-    and exists (
-      select 1 from mentorship_feedback mf
-      where mf.session_request_id = csr.id and mf.submitted_by = csr.mentor_id
-    )
-    and exists (
-      select 1 from mentorship_feedback mf
-      where mf.session_request_id = csr.id and mf.submitted_by = csr.mentee_id
-    )
+  select count(*)
+  from ${sessionGroupsSql(sql`sr.mentor_id = ${mentorIdColumn}`)} g
+  where not g.is_rejected and g.is_completed
 )`
 
 export async function GetMentors(filters?: GetMentorFilters) {
@@ -269,7 +392,8 @@ export async function GetMentors(filters?: GetMentorFilters) {
         buildTagCondition("interest", filters?.interests),
         buildAvailabilityCondition(
           filters?.availabilityFrom,
-          filters?.availabilityTo
+          filters?.availabilityTo,
+          filters?.availabilityTimezone
         )
       ].filter(Boolean) as SQL[])
     )
@@ -335,6 +459,10 @@ export interface CreateSessionRequestInput {
   sessionDate: string
   startTime: string
   endTime: string
+  /** True UTC instant of this request's anchor occurrence — see
+   * sessionRequestsTable.start_at/end_at in schema.ts. */
+  startAt: string
+  endAt: string
   sessionType: string
   topic: string
   description?: string | null
@@ -357,6 +485,7 @@ export interface CreateSessionRequestInput {
 export async function HasPendingSessionRequest(
   menteeId: string,
   mentorId: string,
+  mentorTimezone: string,
   sessionDate: string,
   startMins: number,
   endMins: number,
@@ -365,9 +494,8 @@ export async function HasPendingSessionRequest(
 ) {
   const existing = await db
     .select({
-      session_date: sessionRequestsTable.session_date,
-      start_time: sessionRequestsTable.start_time,
-      end_time: sessionRequestsTable.end_time,
+      start_at: sessionRequestsTable.start_at,
+      end_at: sessionRequestsTable.end_at,
       repeat_type: sessionRequestsTable.repeat_type,
       repeat_end_date: sessionRequestsTable.repeat_end_date
     })
@@ -376,17 +504,29 @@ export async function HasPendingSessionRequest(
       and(
         eq(sessionRequestsTable.mentee_id, menteeId),
         eq(sessionRequestsTable.mentor_id, mentorId),
-        eq(sessionRequestsTable.status, "pending")
+        eq(sessionRequestsTable.status, "pending"),
+        // start_at/end_at are nullable until BackfillSessionRequestStartAtSeed
+        // has run in this environment — excluding unbackfilled rows here
+        // avoids comparing against garbage, at the cost of not catching a
+        // conflict against one of those rows until the backfill completes.
+        isNotNull(sessionRequestsTable.start_at),
+        isNotNull(sessionRequestsTable.end_at)
       )
     )
 
-  return existing.some(
-    (r) =>
-      startMins < toMins(r.end_time) &&
-      toMins(r.start_time) < endMins &&
+  // start_at/end_at are true UTC instants — re-derived here into the
+  // mentor's CURRENT zone (not whatever zone was in effect when each row was
+  // booked), so this stays comparable with startMins/endMins/sessionDate,
+  // which the caller already computed in the mentor's current zone.
+  return existing.some((r) => {
+    const start = splitUtcToLocal(r.start_at as string, mentorTimezone)
+    const end = splitUtcToLocal(r.end_at as string, mentorTimezone)
+    return (
+      startMins < toEndMins(end.time, start.time) &&
+      toMins(start.time) < endMins &&
       recurrencesOverlap(
         {
-          date: r.session_date,
+          date: start.date,
           repeat_type: r.repeat_type,
           repeat_end_date: r.repeat_end_date
         },
@@ -396,7 +536,8 @@ export async function HasPendingSessionRequest(
           repeat_end_date: repeatEndDate
         }
       )
-  )
+    )
+  })
 }
 
 export async function CreateSessionRequest(input: CreateSessionRequestInput) {
@@ -409,6 +550,8 @@ export async function CreateSessionRequest(input: CreateSessionRequestInput) {
       session_date: input.sessionDate,
       start_time: input.startTime,
       end_time: input.endTime,
+      start_at: input.startAt,
+      end_at: input.endAt,
       session_type: input.sessionType,
       topic: input.topic,
       description: input.description ?? null,
@@ -567,6 +710,103 @@ export async function GetAcceptedSessionRequestsForMentor(mentorId: string) {
   })
 }
 
+/** Distinct mentee ids with an upcoming accepted booking against this mentor
+ * — a one-time booking on/after `fromDate`, or any recurring series not yet
+ * ended. Used to notify mentees when their mentor changes timezone; a coarse
+ * "could this mentor still have a future session with this mentee" check is
+ * enough for a notification, so this doesn't need per-occurrence precision. */
+export async function GetMenteeIdsWithUpcomingAcceptedBookings(
+  mentorId: string,
+  fromDate: string
+): Promise<string[]> {
+  const rows = await db
+    .select({ mentee_id: sessionRequestsTable.mentee_id })
+    .from(sessionRequestsTable)
+    .where(
+      and(
+        eq(sessionRequestsTable.mentor_id, mentorId),
+        eq(sessionRequestsTable.status, "accepted"),
+        or(
+          gte(sessionRequestsTable.session_date, fromDate),
+          ne(sessionRequestsTable.repeat_type, "none")
+        ),
+        or(
+          isNull(sessionRequestsTable.repeat_end_date),
+          gte(sessionRequestsTable.repeat_end_date, fromDate)
+        )
+      )
+    )
+
+  return [...new Set(rows.map((r) => r.mentee_id))]
+}
+
+export interface MenteeUpcomingBooking {
+  menteeId: string
+  menteeTimezone: string
+  sessionDate: string
+  startTime: string
+  startAt: string | null
+}
+
+/** Each affected mentee's own EARLIEST upcoming accepted booking against this
+ * mentor, alongside the mentee's own profile.timezone — used to personalize
+ * the "your mentor changed their timezone" notification with that mentee's
+ * actual session date/time in THEIR OWN zone, instead of one generic message
+ * for every affected mentee. Same qualifying WHERE as
+ * GetMenteeIdsWithUpcomingAcceptedBookings, just resolved to one
+ * representative row per mentee rather than only the distinct id. */
+export async function GetUpcomingAcceptedBookingsByMentee(
+  mentorId: string,
+  fromDate: string
+): Promise<MenteeUpcomingBooking[]> {
+  const rows = await db
+    .select({
+      mentee_id: sessionRequestsTable.mentee_id,
+      session_date: sessionRequestsTable.session_date,
+      start_time: sessionRequestsTable.start_time,
+      start_at: sessionRequestsTable.start_at,
+      mentee_timezone: profileTable.timezone
+    })
+    .from(sessionRequestsTable)
+    .innerJoin(
+      profileTable,
+      eq(profileTable.user_id, sessionRequestsTable.mentee_id)
+    )
+    .where(
+      and(
+        eq(sessionRequestsTable.mentor_id, mentorId),
+        eq(sessionRequestsTable.status, "accepted"),
+        or(
+          gte(sessionRequestsTable.session_date, fromDate),
+          ne(sessionRequestsTable.repeat_type, "none")
+        ),
+        or(
+          isNull(sessionRequestsTable.repeat_end_date),
+          gte(sessionRequestsTable.repeat_end_date, fromDate)
+        )
+      )
+    )
+
+  const byMentee = new Map<string, (typeof rows)[number]>()
+  for (const row of rows) {
+    const existing = byMentee.get(row.mentee_id)
+    const isEarlier =
+      !existing ||
+      row.session_date < existing.session_date ||
+      (row.session_date === existing.session_date &&
+        row.start_time < existing.start_time)
+    if (isEarlier) byMentee.set(row.mentee_id, row)
+  }
+
+  return [...byMentee.values()].map((row) => ({
+    menteeId: row.mentee_id,
+    menteeTimezone: row.mentee_timezone || DEFAULT_TIMEZONE,
+    sessionDate: row.session_date,
+    startTime: row.start_time,
+    startAt: row.start_at
+  }))
+}
+
 /** A mentor's accepted bookings that fall on one specific date — powers the
  * day-by-day "Booked Slots" navigator. Narrows at the DB level to requests
  * whose recurrence window could possibly cover `date`, then resolves the
@@ -668,6 +908,7 @@ export async function GetPendingSessionRequestsForMentor(mentorId: string) {
  * recurring request) is checked against every occurrence it covers. */
 export async function HasAcceptedOverlap(
   mentorId: string,
+  mentorTimezone: string,
   sessionDate: string,
   startMins: number,
   endMins: number,
@@ -680,9 +921,8 @@ export async function HasAcceptedOverlap(
 
   const accepted = await db
     .select({
-      session_date: sessionRequestsTable.session_date,
-      start_time: sessionRequestsTable.start_time,
-      end_time: sessionRequestsTable.end_time,
+      start_at: sessionRequestsTable.start_at,
+      end_at: sessionRequestsTable.end_at,
       repeat_type: sessionRequestsTable.repeat_type,
       repeat_end_date: sessionRequestsTable.repeat_end_date
     })
@@ -691,21 +931,33 @@ export async function HasAcceptedOverlap(
       and(
         eq(sessionRequestsTable.mentor_id, mentorId),
         eq(sessionRequestsTable.status, "accepted"),
+        // start_at/end_at are nullable until BackfillSessionRequestStartAtSeed
+        // has run in this environment — excluding unbackfilled rows here
+        // avoids comparing against garbage, at the cost of not catching a
+        // conflict against one of those rows until the backfill completes.
+        isNotNull(sessionRequestsTable.start_at),
+        isNotNull(sessionRequestsTable.end_at),
         ...(isGroup && menteeId
           ? [eq(sessionRequestsTable.mentee_id, menteeId)]
           : [])
       )
     )
 
+  // start_at/end_at are true UTC instants — re-derived here into the
+  // mentor's CURRENT zone (not whatever zone was in effect when each booking
+  // was accepted), so this stays comparable with startMins/endMins/sessionDate,
+  // which the caller already computed in the mentor's current zone.
   return accepted.some((booking) => {
-    const bookedStart = toMins(booking.start_time)
-    const bookedEnd = toMins(booking.end_time)
+    const start = splitUtcToLocal(booking.start_at as string, mentorTimezone)
+    const end = splitUtcToLocal(booking.end_at as string, mentorTimezone)
+    const bookedStart = toMins(start.time)
+    const bookedEnd = toEndMins(end.time, start.time)
     return (
       startMins < bookedEnd &&
       bookedStart < endMins &&
       recurrencesOverlap(
         {
-          date: booking.session_date,
+          date: start.date,
           repeat_type: booking.repeat_type,
           repeat_end_date: booking.repeat_end_date
         },
@@ -750,10 +1002,12 @@ export async function DeletePendingSessionRequestsForSlot(
     )
 
   const startMins = toMins(startTime)
-  const endMins = toMins(endTime)
+  const endMins = toEndMins(endTime, startTime)
   const idsToDelete = candidates
     .filter(
-      (r) => startMins < toMins(r.end_time) && toMins(r.start_time) < endMins
+      (r) =>
+        startMins < toEndMins(r.end_time, r.start_time) &&
+        toMins(r.start_time) < endMins
     )
     .map((r) => r.id)
 
@@ -869,7 +1123,7 @@ export async function ArchiveGroupSessionSpace(sessionIds: number[]) {
 }
 
 /**
- * Mirrors buildSessionCompletedCondition below: a session only counts as
+ * Mirrors sessionGroupsSql's is_completed above: a session only counts as
  * complete (and bumps the mentor's profile.total_completed_sessions) once
  * the mentor confirmed attendance AND BOTH mentor and mentee submitted
  * feedback. Called after any one of those three things happens, from
@@ -1145,7 +1399,9 @@ export async function ResubmitSessionRequest(
   slotId: number,
   sessionDate: string,
   startTime: string,
-  endTime: string
+  endTime: string,
+  startAt: string,
+  endAt: string
 ): Promise<Record<string, unknown> | null> {
   const [result] = await db
     .update(sessionRequestsTable)
@@ -1155,6 +1411,8 @@ export async function ResubmitSessionRequest(
       session_date: sessionDate,
       start_time: startTime,
       end_time: endTime,
+      start_at: startAt,
+      end_at: endAt,
       suggested_slot_ids: null,
       suggestion_message: null
     })
@@ -1180,56 +1438,20 @@ export async function ResubmitSessionRequest(
 // Distinct from src/db/data-access/reporting/mentorship/query.ts, which only
 // feeds the precomputed cron snapshot and has no per-record ids to drill into.
 
-const sessionAttendeeConfirmedFragment = sql`(${sessionRequestsTable.attendee_confirmations} ? ${sessionRequestsTable.mentor_id})`
+// Sessions list status, per session group (see sessionGroupsSql). Rows
+// aliased `g`. session_requests.status never contains "completed"; "pending"
+// is the residual bucket, mirroring GetMentorSessionTotalsRaw.
+const sessionGroupStatusSql = sql`case
+  when g.is_rejected then 'rejected'
+  when g.is_completed then 'completed'
+  else 'pending'
+end`
 
-const sessionMentorFeedbackSubmittedFragment = sql`exists (
-  select 1 from ${mentorshipFeedbackTable}
-  where ${mentorshipFeedbackTable.session_request_id} = ${sessionRequestsTable.id}
-    and ${mentorshipFeedbackTable.submitted_by} = ${sessionRequestsTable.mentor_id}
-)`
-
-const sessionMenteeFeedbackSubmittedFragment = sql`exists (
-  select 1 from ${mentorshipFeedbackTable}
-  where ${mentorshipFeedbackTable.session_request_id} = ${sessionRequestsTable.id}
-    and ${mentorshipFeedbackTable.submitted_by} = ${sessionRequestsTable.mentee_id}
-)`
-
-/**
- * session_requests.status never contains "completed" — it's derived the same
- * way incrementCompletedSessionsIfNowComplete (above) decides whether to bump
- * profile.total_completed_sessions: the mentor confirmed attendance AND
- * BOTH mentor and mentee submitted feedback for this session.
- */
-const buildSessionCompletedCondition = (): SQL =>
-  and(
-    eq(sessionRequestsTable.status, "accepted"),
-    sessionAttendeeConfirmedFragment,
-    sessionMentorFeedbackSubmittedFragment,
-    sessionMenteeFeedbackSubmittedFragment
-  ) as SQL
-
-const sessionStatusCaseFragment = sql<SessionListStatusFilter>`
-  case
-    when ${sessionRequestsTable.status} = 'rejected' then 'rejected'
-    when ${sessionRequestsTable.status} = 'accepted'
-      and ${sessionAttendeeConfirmedFragment}
-      and ${sessionMentorFeedbackSubmittedFragment}
-      and ${sessionMenteeFeedbackSubmittedFragment}
-    then 'completed'
-    else 'pending'
-  end
-`
-
-// "pending" is the residual bucket — mirrors the existing aggregate's
-// greatest(total - rejected - completed, 0) in reporting/mentorship/query.ts.
-const buildSessionListStatusCondition = (status?: SessionListStatusFilter) => {
-  if (status === "completed") return buildSessionCompletedCondition()
-  if (status === "rejected") return eq(sessionRequestsTable.status, "rejected")
+const sessionGroupStatusCondition = (status?: SessionListStatusFilter) => {
+  if (status === "completed") return sql`(not g.is_rejected and g.is_completed)`
+  if (status === "rejected") return sql`g.is_rejected`
   if (status === "pending")
-    return and(
-      ne(sessionRequestsTable.status, "rejected"),
-      not(buildSessionCompletedCondition())
-    )
+    return sql`(not g.is_rejected and not g.is_completed)`
   return undefined
 }
 
@@ -1280,82 +1502,179 @@ export async function GetMentorsList(
   return rows as unknown as RawMentorListRow[]
 }
 
+/**
+ * Admin Sessions list: one row per session (a group session is ONE row, not
+ * one per mentee). Mentee columns show the group's first mentee;
+ * mentee_count says how many mentees the session has. Search matches the
+ * mentor, the space name, or ANY mentee / topic in the group.
+ */
 export async function GetSessionsList(
   filters: SessionListFilters,
   page: number = 1,
   limit: number = 10
 ): Promise<RawSessionListRow[]> {
   const offset = (page - 1) * limit
-  const mentorUser = alias(usersTable, "mentor_user")
-  const menteeUser = alias(usersTable, "mentee_user")
-
   const search = filters.search?.trim()
-  const searchCondition = search
-    ? or(
-        ilike(sessionRequestsTable.topic, `%${search}%`),
-        ilike(mentorUser.first_name, `%${search}%`),
-        ilike(mentorUser.last_name, `%${search}%`),
-        ilike(mentorUser.email, `%${search}%`),
-        ilike(menteeUser.first_name, `%${search}%`),
-        ilike(menteeUser.last_name, `%${search}%`),
-        ilike(menteeUser.email, `%${search}%`)
-      )
+  const pattern = search ? `%${search}%` : null
+
+  const searchCondition = pattern
+    ? sql`(
+        mu.first_name ilike ${pattern}
+        or mu.last_name ilike ${pattern}
+        or mu.email ilike ${pattern}
+        or sp.space_name ilike ${pattern}
+        or exists (
+          select 1
+          from session_requests s2
+          join users m2 on m2.unique_id = s2.mentee_id
+          where s2.mentor_id = g.mentor_id
+            and ${sql.raw(sessionGroupKeySql("s2"))} = g.group_key
+            and (
+              s2.topic ilike ${pattern}
+              or m2.first_name ilike ${pattern}
+              or m2.last_name ilike ${pattern}
+              or m2.email ilike ${pattern}
+            )
+        )
+      )`
     : undefined
 
   const conditions = [
-    buildSessionListStatusCondition(filters.status),
+    sessionGroupStatusCondition(filters.status),
     searchCondition
   ].filter(Boolean) as SQL[]
 
+  const rows = await db.execute(sql`
+    select
+      g.id,
+      g.session_date,
+      g.start_time,
+      g.end_time,
+      g.session_type,
+      -- group sessions are titled by their shared space, like My Engagements
+      case
+        when g.mentee_count > 1 then coalesce(sp.space_name, rep.topic)
+        else rep.topic
+      end as topic,
+      ${sessionGroupStatusSql} as status,
+      g.mentor_id,
+      mu.first_name as mentor_first_name,
+      mu.last_name as mentor_last_name,
+      mu.email as mentor_email,
+      rep.mentee_id,
+      me.first_name as mentee_first_name,
+      me.last_name as mentee_last_name,
+      me.email as mentee_email,
+      g.mentee_count,
+      -- every mentee of the session (first one first) with their own
+      -- rating, for the Mentee "+N" and Ratings tooltips
+      (
+        select json_agg(
+          json_build_object(
+            'id', m2.unique_id,
+            'name', trim(concat_ws(' ', m2.first_name, m2.last_name)),
+            'email', m2.email,
+            'rating', (
+              select mf.rating from mentorship_feedback mf
+              where mf.session_request_id = s2.id
+                and mf.submitted_by = s2.mentee_id
+              order by mf.id
+              limit 1
+            )
+          )
+          order by s2.id
+        )
+        from session_requests s2
+        join users m2 on m2.unique_id = s2.mentee_id
+        where s2.mentor_id = g.mentor_id
+          and ${sql.raw(sessionGroupKeySql("s2"))} = g.group_key
+      ) as mentees,
+      g.mentor_rating,
+      -- average of the mentees' ratings (each one is in the tooltip)
+      g.mentee_rating,
+      count(*) over() as total_count
+    from ${sessionGroupsSql()} g
+    join session_requests rep on rep.id = g.id
+    join users mu on mu.unique_id = g.mentor_id
+    join users me on me.unique_id = rep.mentee_id
+    left join spaces sp on sp.id = rep.space_id
+    ${conditions.length ? sql`where ${sql.join(conditions, sql` and `)}` : sql``}
+    order by g.session_date desc, g.start_time desc, g.id desc
+    limit ${limit}
+    offset ${offset}
+  `)
+
+  return rows as unknown as RawSessionListRow[]
+}
+
+/**
+ * Unique users with at least one *completed* session (sessionRowInCompletedGroupSql)
+ * as mentee — one row per mentee however many sessions they attended. Backs
+ * the admin "Total mentees" card + list; count comes from count(*) over().
+ */
+export async function GetEngagedMenteesList(
+  search?: string,
+  page: number = 1,
+  limit: number = ENGAGED_MENTEES_PAGE_LIMIT
+): Promise<RawEngagedMenteeRow[]> {
+  const offset = (page - 1) * limit
+  const menteeUser = alias(usersTable, "mentee_user")
+
+  const q = search?.trim() ? `%${search.trim()}%` : undefined
+  const searchCondition = q
+    ? or(
+        ilike(menteeUser.first_name, q),
+        ilike(menteeUser.last_name, q),
+        ilike(
+          sql`trim(${menteeUser.first_name}) || ' ' || trim(${menteeUser.last_name})`,
+          q
+        ),
+        ilike(menteeUser.email, q)
+      )
+    : undefined
+
   const rows = await db
     .select({
-      id: sessionRequestsTable.id,
-      session_date: sessionRequestsTable.session_date,
-      start_time: sessionRequestsTable.start_time,
-      end_time: sessionRequestsTable.end_time,
-      session_type: sessionRequestsTable.session_type,
-      topic: sessionRequestsTable.topic,
-      status: sessionStatusCaseFragment,
-      mentor_id: sessionRequestsTable.mentor_id,
-      mentor_first_name: mentorUser.first_name,
-      mentor_last_name: mentorUser.last_name,
-      mentor_email: mentorUser.email,
-      mentee_id: sessionRequestsTable.mentee_id,
-      mentee_first_name: menteeUser.first_name,
-      mentee_last_name: menteeUser.last_name,
-      mentee_email: menteeUser.email,
-      mentor_rating: sql<number | null>`(
-        select ${mentorshipFeedbackTable.rating} from ${mentorshipFeedbackTable}
-        where ${mentorshipFeedbackTable.session_request_id} = ${sessionRequestsTable.id}
-          and ${mentorshipFeedbackTable.submitted_by} = ${sessionRequestsTable.mentor_id}
+      user_id: menteeUser.unique_id,
+      first_name: menteeUser.first_name,
+      last_name: menteeUser.last_name,
+      email: menteeUser.email,
+      profile_url: menteeUser.profile_url,
+      // profile.user_id isn't unique — read one row instead of joining, so a
+      // duplicate profile row can't inflate the session counts below.
+      institute: sql<string | null>`(
+        select ${profileTable.institute} from ${profileTable}
+        where ${profileTable.user_id} = ${menteeUser.unique_id}
         limit 1
       )`,
-      mentee_rating: sql<number | null>`(
-        select ${mentorshipFeedbackTable.rating} from ${mentorshipFeedbackTable}
-        where ${mentorshipFeedbackTable.session_request_id} = ${sessionRequestsTable.id}
-          and ${mentorshipFeedbackTable.submitted_by} = ${sessionRequestsTable.mentee_id}
+      degree: sql<string | null>`(
+        select ${profileTable.degree} from ${profileTable}
+        where ${profileTable.user_id} = ${menteeUser.unique_id}
         limit 1
       )`,
+      completed_sessions: sql<number>`count(${sessionRequestsTable.id})`,
+      mentors_count: sql<number>`count(distinct ${sessionRequestsTable.mentor_id})`,
+      last_session_date: sql<
+        string | null
+      >`max(${sessionRequestsTable.session_date})`,
       total_count: sql<number>`count(*) over()`
     })
     .from(sessionRequestsTable)
     .innerJoin(
-      mentorUser,
-      eq(mentorUser.unique_id, sessionRequestsTable.mentor_id)
-    )
-    .innerJoin(
       menteeUser,
       eq(menteeUser.unique_id, sessionRequestsTable.mentee_id)
     )
-    .where(conditions.length ? and(...conditions) : undefined)
+    .where(and(sessionRowInCompletedGroupSql(), searchCondition) as SQL)
+    .groupBy(menteeUser.unique_id)
     .orderBy(
-      desc(sessionRequestsTable.session_date),
-      desc(sessionRequestsTable.start_time)
+      desc(sql`count(${sessionRequestsTable.id})`),
+      asc(menteeUser.first_name),
+      asc(menteeUser.last_name)
     )
     .limit(limit)
     .offset(offset)
 
-  return rows as unknown as RawSessionListRow[]
+  return rows as unknown as RawEngagedMenteeRow[]
 }
 
 export async function GetSessionById(sessionId: number) {
@@ -1369,8 +1688,44 @@ export async function GetSessionById(sessionId: number) {
   })
   if (!session || !session.mentor || !session.mentee) return null
 
+  // A group session is one row per mentee: load every row of this session
+  // (same grouping as sessionGroupsSql) so all mentees and feedback show.
+  const isGroupSession =
+    session.session_type === "group" &&
+    session.status === "accepted" &&
+    !!session.availability_slot_id
+  const siblingIds = isGroupSession
+    ? (
+        await GetSessionRequestsBySlot(
+          session.availability_slot_id!,
+          session.mentor_id,
+          session.session_date,
+          session.start_time
+        )
+      ).map((s) => s.id)
+    : []
+  const sessionIds = siblingIds.length ? siblingIds : [sessionId]
+
+  const rows = await db.query.sessionRequestsTable.findMany({
+    where: inArray(sessionRequestsTable.id, sessionIds),
+    columns: { id: true, attendee_confirmations: true },
+    with: {
+      mentee: {
+        columns: {
+          unique_id: true,
+          first_name: true,
+          last_name: true,
+          email: true
+        }
+      }
+    },
+    orderBy: asc(sessionRequestsTable.id)
+  })
+  // First mentee = the one the Sessions list row shows (the lowest row id)
+  const mentees = rows.flatMap((r) => (r.mentee ? [r.mentee] : []))
+
   const feedback = await db.query.mentorshipFeedbackTable.findMany({
-    where: eq(mentorshipFeedbackTable.session_request_id, sessionId)
+    where: inArray(mentorshipFeedbackTable.session_request_id, sessionIds)
   })
 
   // Sessions accepted before space_id was saved have no linked space; fall
@@ -1410,18 +1765,27 @@ export async function GetSessionById(sessionId: number) {
     isSpaceArchived = !!archivedRow
   }
 
-  const mentorConfirmed = !!(
-    session.attendee_confirmations as Record<string, string> | null
-  )?.[session.mentor_id]
+  // Same completed rule as the Sessions list (sessionGroupsSql): mentor
+  // confirmed, mentor gave feedback, and every mentee gave feedback.
+  const mentorConfirmed = rows.some(
+    (r) =>
+      !!(r.attendee_confirmations as Record<string, string> | null)?.[
+        session.mentor_id
+      ]
+  )
   const mentorSubmittedFeedback = feedback.some(
     (f) => f.submitted_by === session.mentor_id
   )
+  const everyMenteeSubmittedFeedback =
+    mentees.length > 0 &&
+    mentees.every((m) => feedback.some((f) => f.submitted_by === m.unique_id))
   const status: SessionListStatusFilter =
     session.status === "rejected"
       ? "rejected"
       : session.status === "accepted" &&
           mentorConfirmed &&
-          mentorSubmittedFeedback
+          mentorSubmittedFeedback &&
+          everyMenteeSubmittedFeedback
         ? "completed"
         : "pending"
 
@@ -1433,13 +1797,20 @@ export async function GetSessionById(sessionId: number) {
     spaceChannelSlug,
     isSpaceArchived,
     status,
+    mentees,
     feedback
   }
 }
 
 /**
- * Every active availability slot definition, across all mentors. Expiry
- * (one-time slots whose date/time has passed, recurring series whose
+ * Every active availability slot definition, across all mentors, read from
+ * mentor_availability_slots (see schema.ts) — start_time/end_time are raw
+ * UTC; `date` is repeat_start_date, already a plain local calendar date (no
+ * conversion needed). `timezone` is the zone snapshotted on THIS row when it
+ * was written (not the mentor's current profile.timezone, which may have
+ * changed since) — the correct zone to interpret this row's own dates
+ * against, so callers can convert start_time/end_time to local time-of-day.
+ * Expiry (one-time slots whose date/time has passed, recurring series whose
  * repeat_end_date has passed) and mentor-wise grouping/sorting are business
  * rules computed in GetAvailabilitySlotsListAction, not here — this stays
  * data access only.
@@ -1449,27 +1820,27 @@ export async function GetAvailabilitySlotsList(): Promise<
 > {
   const rows = await db
     .select({
-      id: mentorAvailabilityTable.id,
-      mentor_id: mentorAvailabilityTable.mentor_id,
+      id: mentorAvailabilitySlotsTable.id,
+      mentor_id: mentorAvailabilitySlotsTable.mentor_id,
       mentor_first_name: usersTable.first_name,
       mentor_last_name: usersTable.last_name,
       mentor_email: usersTable.email,
-      date: mentorAvailabilityTable.date,
-      start_time: mentorAvailabilityTable.start_time,
-      end_time: mentorAvailabilityTable.end_time,
-      session_type: mentorAvailabilityTable.session_type,
-      repeat_type: mentorAvailabilityTable.repeat_type,
-      repeat_end_date: mentorAvailabilityTable.repeat_end_date
+      date: mentorAvailabilitySlotsTable.repeat_start_date,
+      start_time: mentorAvailabilitySlotsTable.start_time,
+      end_time: mentorAvailabilitySlotsTable.end_time,
+      session_type: mentorAvailabilitySlotsTable.session_type,
+      repeat_type: mentorAvailabilitySlotsTable.repeat_type,
+      repeat_end_date: mentorAvailabilitySlotsTable.repeat_end_date,
+      timezone: mentorAvailabilitySlotsTable.timezone
     })
-    .from(mentorAvailabilityTable)
+    .from(mentorAvailabilitySlotsTable)
     .innerJoin(
       usersTable,
-      eq(usersTable.unique_id, mentorAvailabilityTable.mentor_id)
+      eq(usersTable.unique_id, mentorAvailabilitySlotsTable.mentor_id)
     )
-    .where(eq(mentorAvailabilityTable.is_active, true))
     .orderBy(
-      asc(mentorAvailabilityTable.date),
-      asc(mentorAvailabilityTable.start_time)
+      asc(mentorAvailabilitySlotsTable.repeat_start_date),
+      asc(mentorAvailabilitySlotsTable.start_time)
     )
 
   return rows as unknown as RawAvailabilitySlotRow[]

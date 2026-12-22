@@ -20,6 +20,8 @@ import Link from "next/link"
 import { Engagement, FeedbackItem } from "./types"
 import { StatusPill } from "./StatusPill"
 import { FeedbackCard } from "./FeedbackCard"
+import { ParticipantEmail, ProfileNameLink } from "./ParticipantIdentity"
+import { ParticipantsList } from "./ParticipantsList"
 
 function Field({
   label,
@@ -120,23 +122,39 @@ export function EngagementDetail({
             </>
           ) : e.sessionType === "group" && !e.isMentor ? (
             <>
-              <p className="text-sm font-semibold">{e.counterpart.name}</p>
+              <ProfileNameLink
+                id={e.counterpart.id}
+                name={e.counterpart.name}
+                className="text-sm font-semibold"
+              />
               <p className="text-xs text-muted-foreground truncate">
                 Mentor · Group
               </p>
+              <ParticipantEmail email={e.counterpart.email} />
             </>
           ) : (
             <>
-              <p className="text-sm font-semibold">{e.counterpart.name}</p>
+              <ProfileNameLink
+                id={e.counterpart.id}
+                name={e.counterpart.name}
+                className="text-sm font-semibold"
+              />
               <p className="text-xs text-muted-foreground truncate">
                 {e.counterpart.role} · 1:1
               </p>
+              <ParticipantEmail email={e.counterpart.email} />
             </>
           )}
         </div>
 
         <StatusPill status={e.status} size="md" />
       </div>
+
+      {/* Group session (mentor view): every booked mentee with profile link + email */}
+      {e.sessionType === "group" && e.isMentor && !!e.attendees?.length && (
+        // key resets "Show all" when the mentor switches to another session
+        <ParticipantsList key={e.id} attendees={e.attendees} />
+      )}
 
       {/* Fields */}
       {isCompleted ? (
