@@ -939,7 +939,9 @@ function buildEngagement(
     sessionType: req.session_type as "1:1" | "group",
     status: deriveEngagementStatus(viewerId, confirmations, feedbackSubmitters),
     counterpart: {
+      id: counterpartUser?.unique_id ?? "",
       name: `${firstName} ${lastName}`.trim() || "Unknown",
+      email: counterpartUser?.email ?? undefined,
       role: roleParts.join(" · ") || (isMentor ? "Mentee" : "Mentor"),
       initials: `${firstName[0] ?? "?"}${lastName[0] ?? "?"}`.toUpperCase(),
       avatarUrl: counterpartUser?.profile_url ?? undefined
@@ -1017,7 +1019,18 @@ export const GetEngagementsAction = CreateServerAction(true, async () => {
       engagements.push({
         ...eng,
         attendeeCount: rows.length,
-        groupSessionRequestIds: allIds
+        groupSessionRequestIds: allIds,
+        attendees: rows.map((r) => {
+          const first = r.mentee?.first_name ?? ""
+          const last = r.mentee?.last_name ?? ""
+          return {
+            id: r.mentee?.unique_id ?? r.mentee_id,
+            name: `${first} ${last}`.trim() || "Unknown",
+            email: r.mentee?.email ?? undefined,
+            initials: `${first[0] ?? "?"}${last[0] ?? "?"}`.toUpperCase(),
+            avatarUrl: r.mentee?.profile_url ?? undefined
+          }
+        })
       })
     }
 
