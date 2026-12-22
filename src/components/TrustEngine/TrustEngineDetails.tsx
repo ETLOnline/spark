@@ -97,8 +97,8 @@ export function TrustEngineDetails({
                 Spark Credits (SC)
               </h4>
               <p className="text-sm">
-                Earned through milestones and achievements. Spend them on
-                premium courses and mentorship.
+                Earned by completing activities and contributing to the Spark
+                community, encouraging user engagement and participation.
               </p>
             </div>
           </div>

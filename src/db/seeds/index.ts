@@ -28,6 +28,7 @@ import { BackfillProvideAdvisorySeed } from "./BackfillProvideAdvisorySeed"
 import { ClearDefaultMentorshipFeedbackSeed } from "./ClearDefaultMentorshipFeedbackSeed"
 import { MigrateMentorAvailabilityToSlotsSeed } from "./MigrateMentorAvailabilityToSlotsSeed"
 import { BackfillSessionRequestStartAtSeed } from "./BackfillSessionRequestStartAtSeed"
+import { RenameMilestoneRewardsToTaskSeed } from "./RenameMilestoneRewardsToTaskSeed"
 
 const SEEDERS: Record<string, () => Promise<void>> = {
   FeatureSeed,
@@ -59,7 +60,8 @@ const SEEDERS: Record<string, () => Promise<void>> = {
   BackfillProvideAdvisorySeed,
   ClearDefaultMentorshipFeedbackSeed,
   MigrateMentorAvailabilityToSlotsSeed,
-  BackfillSessionRequestStartAtSeed
+  BackfillSessionRequestStartAtSeed,
+  RenameMilestoneRewardsToTaskSeed
 }
 
 async function runSeeders() {
@@ -85,7 +87,9 @@ async function runSeeders() {
       "BackfillProvideAdvisorySeed",
       "ClearDefaultMentorshipFeedbackSeed",
       "MigrateMentorAvailabilityToSlotsSeed",
-      "BackfillSessionRequestStartAtSeed"
+      "BackfillSessionRequestStartAtSeed",
+      // One-time text fix (SW-604); no need to re-run on every seed
+      "RenameMilestoneRewardsToTaskSeed"
     ]
 
     const seederNames =

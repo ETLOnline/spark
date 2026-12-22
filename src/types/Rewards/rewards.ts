@@ -60,11 +60,11 @@ export const ActivityDisplayNames: Record<string, string> = {
   [ActivityTypes.IssueResolution]: "Issue Resolved",
   [ActivityTypes.MilestoneDeployment]: "Milestone Deployed",
   [ActivityTypes.PeerReview]: "Peer Review Completed",
-  [ActivityTypes.MilestoneApproval]: "Milestone Approved",
+  [ActivityTypes.MilestoneApproval]: "Task Approved",
   [ActivityTypes.MentorshipSessionStudent]: "Mentorship Attendance",
 
   // Tasks & Verification
-  [ActivityTypes.MilestoneVerified]: "Milestone Verified",
+  [ActivityTypes.MilestoneVerified]: "Task Verified",
   [ActivityTypes.AdvisorStudentRated]: "Student Rating",
   [ActivityTypes.AdvisorMentorshipSession]: "Mentorship Provided",
   [ActivityTypes.TaskCompletion]: "Task Completed",
