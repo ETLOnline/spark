@@ -8,7 +8,10 @@ import {
 } from "@/src/types/Reporting/raw-rows.reporting-types"
 import { RANKING_LIMIT } from "../constants"
 import { permissions } from "@/src/utils/constants"
-import { sessionGroupsSql } from "../../mentor/query"
+import {
+  sessionGroupsSql,
+  sessionRowInCompletedGroupSql
+} from "../../mentor/query"
 
 /**
  * A "mentor" is any enabled user holding a role that grants the
@@ -87,20 +90,9 @@ export async function GetMentorSessionTotalsRaw(): Promise<RawSessionsRow> {
  */
 export async function GetEngagedMenteesTotalRaw(): Promise<RawTotal> {
   const rows = await db.execute(sql`
-    select count(distinct sr.mentee_id) as total
-    from session_requests sr
-    where sr.status = 'accepted'
-      and (sr.attendee_confirmations ? sr.mentor_id)
-      and exists (
-        select 1 from mentorship_feedback mf
-        where mf.session_request_id = sr.id
-          and mf.submitted_by = sr.mentor_id
-      )
-      and exists (
-        select 1 from mentorship_feedback mf
-        where mf.session_request_id = sr.id
-          and mf.submitted_by = sr.mentee_id
-      )
+    select count(distinct s.mentee_id) as total
+    from session_requests s
+    where ${sessionRowInCompletedGroupSql("s")}
   `)
   return rows[0] as unknown as RawTotal
 }
