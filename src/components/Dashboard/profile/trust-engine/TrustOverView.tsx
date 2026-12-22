@@ -72,7 +72,8 @@ export function TrustOverView({
             <Zap className="w-6 h-6 sm:w-8 sm:h-8 text-purple-600/60 shrink-0" />
           </div>
           <p className="text-xs text-muted-foreground">
-            Earned through engagement activities
+            Earned by completing activities and contributing to the Spark
+            community, encouraging user engagement and participation.
           </p>
         </Card>
       </div>
