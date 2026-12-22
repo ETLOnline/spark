@@ -55,6 +55,7 @@ import type {
   MentorAvailabilityGroup,
   MentorListFilters,
   MentorListItem,
+  RawSessionListRow,
   SessionDetail,
   SessionListFilters,
   SessionListItem
@@ -1488,34 +1489,53 @@ export const GetMentorsExportAction = CreateServerAction(
   }
 )
 
+const toRating = (value: number | string | null) =>
+  value === null ? null : Number(value)
+
+/** Average rounded to 1 decimal (same as the list's SQL round(avg, 1)); null if none. */
+const averageRating = (ratings: number[]) =>
+  ratings.length
+    ? Math.round(
+        (ratings.reduce((sum, r) => sum + r, 0) / ratings.length) * 10
+      ) / 10
+    : null
+
+/** One Sessions list row (a group session is one row; mentee = its first mentee). */
+const toSessionListItem = (row: RawSessionListRow): SessionListItem => ({
+  id: row.id,
+  date: row.session_date,
+  startTime: row.start_time,
+  endTime: row.end_time,
+  topic: row.topic,
+  status: row.status,
+  mentor: {
+    id: row.mentor_id,
+    name: `${row.mentor_first_name} ${row.mentor_last_name}`.trim(),
+    email: row.mentor_email
+  },
+  mentee: {
+    id: row.mentee_id,
+    name: `${row.mentee_first_name} ${row.mentee_last_name}`.trim(),
+    email: row.mentee_email
+  },
+  menteeCount: Number(row.mentee_count),
+  mentees: (row.mentees ?? []).map((m) => ({
+    ...m,
+    rating: toRating(m.rating)
+  })),
+  ratings: {
+    mentor: toRating(row.mentor_rating),
+    mentee: toRating(row.mentee_rating)
+  }
+})
+
 export const GetSessionsListAction = CreateServerAction(
   true,
   async (filters: SessionListFilters, page: number = 1, limit: number = 10) => {
     try {
       const rows = await GetSessionsList(filters, page, limit)
 
-      const sessions: SessionListItem[] = rows.map((row) => ({
-        id: row.id,
-        date: row.session_date,
-        startTime: row.start_time,
-        endTime: row.end_time,
-        topic: row.topic,
-        status: row.status,
-        mentor: {
-          id: row.mentor_id,
-          name: `${row.mentor_first_name} ${row.mentor_last_name}`.trim(),
-          email: row.mentor_email
-        },
-        mentee: {
-          id: row.mentee_id,
-          name: `${row.mentee_first_name} ${row.mentee_last_name}`.trim(),
-          email: row.mentee_email
-        },
-        ratings: {
-          mentor: row.mentor_rating,
-          mentee: row.mentee_rating
-        }
-      }))
+      const sessions: SessionListItem[] = rows.map(toSessionListItem)
 
       const total = rows.length > 0 ? Number(rows[0].total_count) : 0
 
@@ -1546,28 +1566,7 @@ export const GetSessionsExportAction = CreateServerAction(
       await getSuperAdmin()
       const rows = await GetSessionsList(filters, 1, EXPORT_ALL_LIMIT)
 
-      const sessions: SessionListItem[] = rows.map((row) => ({
-        id: row.id,
-        date: row.session_date,
-        startTime: row.start_time,
-        endTime: row.end_time,
-        topic: row.topic,
-        status: row.status,
-        mentor: {
-          id: row.mentor_id,
-          name: `${row.mentor_first_name} ${row.mentor_last_name}`.trim(),
-          email: row.mentor_email
-        },
-        mentee: {
-          id: row.mentee_id,
-          name: `${row.mentee_first_name} ${row.mentee_last_name}`.trim(),
-          email: row.mentee_email
-        },
-        ratings: {
-          mentor: row.mentor_rating,
-          mentee: row.mentee_rating
-        }
-      }))
+      const sessions: SessionListItem[] = rows.map(toSessionListItem)
 
       return { success: true, data: sessions }
     } catch (error) {
@@ -1597,8 +1596,14 @@ export const GetSessionDetailsAction = CreateServerAction(
         spaceChannelSlug,
         isSpaceArchived,
         status,
+        mentees,
         feedback
       } = result
+
+      const toEntry = (f: { rating: number; comment: string | null }) => ({
+        rating: f.rating,
+        comment: f.comment
+      })
 
       const mentorToMentee = feedback.find(
         (f) => f.submitted_by === session.mentor_id
@@ -1606,6 +1611,20 @@ export const GetSessionDetailsAction = CreateServerAction(
       const menteeToMentor = feedback.find(
         (f) => f.submitted_by === session.mentee_id
       )
+
+      // Every mentee of the session with their own feedback to the mentor
+      // (a group session has several; a 1:1 has one).
+      const menteesToMentor = mentees.map((m) => {
+        const entry = feedback.find((f) => f.submitted_by === m.unique_id)
+        return {
+          mentee: {
+            id: m.unique_id,
+            name: `${m.first_name} ${m.last_name}`.trim(),
+            email: m.email
+          },
+          entry: entry ? toEntry(entry) : null
+        }
+      })
 
       const data: SessionDetail = {
         id: session.id,
@@ -1628,6 +1647,11 @@ export const GetSessionDetailsAction = CreateServerAction(
           name: `${mentee.first_name} ${mentee.last_name}`.trim(),
           email: mentee.email
         },
+        menteeCount: menteesToMentor.length,
+        mentees: menteesToMentor.map((m) => ({
+          ...m.mentee,
+          rating: m.entry?.rating ?? null
+        })),
         mentorProfessionalTitle: mentor.profile?.professional_title ?? null,
         mentorCompany: mentor.profile?.company ?? null,
         mentorSessionsCompleted: mentor.profile?.total_completed_sessions ?? 0,
@@ -1641,21 +1665,15 @@ export const GetSessionDetailsAction = CreateServerAction(
           : null,
         ratings: {
           mentor: mentorToMentee?.rating ?? null,
-          mentee: menteeToMentor?.rating ?? null
+          // average of the mentees' ratings, as in the Sessions list
+          mentee: averageRating(
+            menteesToMentor.flatMap((m) => (m.entry ? [m.entry.rating] : []))
+          )
         },
         feedback: {
-          mentorToMentee: mentorToMentee
-            ? {
-                rating: mentorToMentee.rating,
-                comment: mentorToMentee.comment
-              }
-            : null,
-          menteeToMentor: menteeToMentor
-            ? {
-                rating: menteeToMentor.rating,
-                comment: menteeToMentor.comment
-              }
-            : null
+          mentorToMentee: mentorToMentee ? toEntry(mentorToMentee) : null,
+          menteeToMentor: menteeToMentor ? toEntry(menteeToMentor) : null,
+          menteesToMentor
         }
       }
 

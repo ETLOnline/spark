@@ -8,6 +8,7 @@ import {
 } from "@/src/types/Reporting/raw-rows.reporting-types"
 import { RANKING_LIMIT } from "../constants"
 import { permissions } from "@/src/utils/constants"
+import { sessionGroupsSql } from "../../mentor/query"
 
 /**
  * A "mentor" is any enabled user holding a role that grants the
@@ -56,9 +57,10 @@ export async function GetMentorTotalsRaw(): Promise<RawMentorTotalsRow> {
  * "Completed" is not a session_requests.status value — nothing ever writes
  * it. Computed live here, straight from session_requests +
  * mentorship_feedback, using the exact same condition as the admin Completed
- * Sessions list (buildSessionCompletedCondition in
- * db/data-access/mentor/query.ts): status=accepted AND mentor confirmed
- * attendance AND both mentor and mentee submitted feedback. Deliberately NOT
+ * Sessions list (sessionGroupsSql in db/data-access/mentor/query.ts):
+ * status=accepted AND mentor confirmed attendance AND the mentor and EVERY
+ * mentee submitted feedback. Counted per session: a group session (one
+ * session_requests row per mentee) counts once. Deliberately NOT
  * sourced from profile.total_completed_sessions (a separately-maintained
  * counter) — two independent mechanisms computing the same thing is exactly
  * what let this KPI and the live list disagree before. Every other field
@@ -69,25 +71,10 @@ export async function GetMentorSessionTotalsRaw(): Promise<RawSessionsRow> {
   const rows = await db.execute(sql`
     select
       count(*) as total,
-      count(*) filter (where sr.status = 'rejected') as rejected,
-      count(*) filter (where sr.status != 'rejected' and completed.is_completed) as completed,
-      count(*) filter (where sr.status != 'rejected' and not completed.is_completed) as pending
-    from session_requests sr
-    cross join lateral (
-      select
-        sr.status = 'accepted'
-          and (sr.attendee_confirmations ? sr.mentor_id)
-          and exists (
-            select 1 from mentorship_feedback mf
-            where mf.session_request_id = sr.id
-              and mf.submitted_by = sr.mentor_id
-          )
-          and exists (
-            select 1 from mentorship_feedback mf
-            where mf.session_request_id = sr.id
-              and mf.submitted_by = sr.mentee_id
-          ) as is_completed
-    ) completed
+      count(*) filter (where g.is_rejected) as rejected,
+      count(*) filter (where not g.is_rejected and g.is_completed) as completed,
+      count(*) filter (where not g.is_rejected and not g.is_completed) as pending
+    from ${sessionGroupsSql()} g
   `)
   return rows[0] as unknown as RawSessionsRow
 }
@@ -123,10 +110,12 @@ export async function GetEngagedMenteesTotalRaw(): Promise<RawTotal> {
  * session_requests.status — that column's real values are pending/accepted/
  * rejected/resubmitted/slot_suggested; 'completed' is never written there.
  * "Delivered" is computed live, same condition as GetMentorSessionTotalsRaw
- * (above) and the admin Completed Sessions list (buildSessionCompletedCondition
- * in db/data-access/mentor/query.ts): status=accepted AND mentor confirmed
- * attendance AND both mentor and mentee submitted feedback. Mentors with zero
- * completed sessions are excluded entirely, not just ranked last.
+ * (above) and the admin Sessions list (sessionGroupsSql in
+ * db/data-access/mentor/query.ts): status=accepted AND mentor confirmed
+ * attendance AND the mentor and EVERY mentee submitted feedback. Counted per
+ * session: a group session (one session_requests row per mentee) counts once
+ * in sessions_total / sessions_completed. Mentors with zero completed
+ * sessions are excluded entirely, not just ranked last.
  */
 export async function GetMentorRankingRaw(): Promise<RawMentorRankingRow[]> {
   const rows = await db.execute(sql`
@@ -140,24 +129,13 @@ export async function GetMentorRankingRaw(): Promise<RawMentorRankingRow[]> {
       coalesce(s.rejected, 0) as sessions_rejected,
       coalesce(f.total, 0) as feedback_total
     from users u
+    -- per session: a group session (one row per mentee) counts once
     left join lateral (
       select
         count(*) as total,
-        count(*) filter (where status = 'rejected') as rejected,
-        count(*) filter (
-          where status = 'accepted'
-            and (attendee_confirmations ? mentor_id)
-            and exists (
-              select 1 from mentorship_feedback mf
-              where mf.session_request_id = sr.id and mf.submitted_by = sr.mentor_id
-            )
-            and exists (
-              select 1 from mentorship_feedback mf
-              where mf.session_request_id = sr.id and mf.submitted_by = sr.mentee_id
-            )
-        ) as completed
-      from session_requests sr
-      where sr.mentor_id = u.unique_id
+        count(*) filter (where g.is_rejected) as rejected,
+        count(*) filter (where not g.is_rejected and g.is_completed) as completed
+      from ${sessionGroupsSql(sql`sr.mentor_id = u.unique_id`)} g
     ) s on true
     -- "addressed to" this mentor, per mentorship_feedback.recipient_id
     -- (null recipient_id = group-wide feedback, not attributable here).

@@ -250,27 +250,92 @@ const buildAvailabilityCondition = (
   )
 }
 
+// ── Session groups (one group session = one session) ───────────────────────
+// A group session is stored as one session_requests row per mentee, but it
+// is ONE session. These helpers collapse those rows into one "session group":
+// accepted group rows sharing mentor, availability slot, date and start time
+// (the same grouping GetEngagementsAction / GetSessionRequestsBySlot use).
+// Every other row — a 1:1, or a group request not accepted yet — is its own
+// group, so for those nothing changes.
+//
+// A session group is COMPLETED when it was accepted, the mentor confirmed
+// attendance, the mentor submitted feedback (a mentor's group feedback is
+// saved on just one of the rows) and EVERY mentee submitted feedback.
+// For a 1:1 this is exactly the previous per-row rule.
+
+/** Key identifying a row's session group. `sr` is a code-constant SQL alias. */
+const sessionGroupKeySql = (sr: string) => `case
+  when ${sr}.session_type = 'group'
+    and ${sr}.status = 'accepted'
+    and ${sr}.availability_slot_id is not null
+  then concat_ws('|', 'g', ${sr}.mentor_id, ${sr}.availability_slot_id, ${sr}.session_date, ${sr}.start_time)
+  else concat_ws('|', 'r', ${sr}.id)
+end`
+
 /**
- * Live count, same condition as buildSessionCompletedCondition below and
- * GetMentorSessionTotalsRaw/GetMentorRankingRaw (reporting/mentorship/query.ts)
- * — not profile.total_completed_sessions, a separately-maintained counter
- * that can drift from what actually satisfies this condition.
+ * One row per session group: `id` is the group's first session_requests row
+ * (used for links), plus completion and ratings for the whole group.
+ * `where` optionally filters the underlying rows (alias `sr`) before grouping.
+ * Used by the admin Sessions table (GetSessionsList), the Mentorship
+ * sessions KPI / chart (GetMentorSessionTotalsRaw) and the Mentor
+ * Leaderboard (GetMentorRankingRaw), so they always agree.
+ */
+export const sessionGroupsSql = (where?: SQL) => sql`(
+  select
+    min(sr.id) as id,
+    ${sql.raw(sessionGroupKeySql("sr"))} as group_key,
+    sr.mentor_id,
+    min(sr.session_date) as session_date,
+    min(sr.start_time) as start_time,
+    min(sr.end_time) as end_time,
+    min(sr.session_type) as session_type,
+    count(*) as mentee_count,
+    bool_and(sr.status = 'rejected') as is_rejected,
+    (
+      bool_or(sr.status = 'accepted')
+      and bool_or(sr.attendee_confirmations ? sr.mentor_id)
+      and bool_or(exists (
+        select 1 from mentorship_feedback mf
+        where mf.session_request_id = sr.id and mf.submitted_by = sr.mentor_id
+      ))
+      -- every mentee of the session gave feedback
+      and bool_and(exists (
+        select 1 from mentorship_feedback mf
+        where mf.session_request_id = sr.id and mf.submitted_by = sr.mentee_id
+      ))
+    ) as is_completed,
+    max((
+      select mf.rating from mentorship_feedback mf
+      where mf.session_request_id = sr.id and mf.submitted_by = sr.mentor_id
+      order by mf.id limit 1
+    )) as mentor_rating,
+    -- average of the mentees' ratings (just the one rating for a 1:1)
+    round(avg((
+      select mf.rating from mentorship_feedback mf
+      where mf.session_request_id = sr.id and mf.submitted_by = sr.mentee_id
+      order by mf.id limit 1
+    )), 1) as mentee_rating
+  from session_requests sr
+  ${where ? sql`where ${where}` : sql``}
+  group by sr.mentor_id, ${sql.raw(sessionGroupKeySql("sr"))}
+)`
+
+/**
+ * Live count of a mentor's completed sessions, per session group (see
+ * sessionGroupsSql): a group session (one session_requests row per mentee)
+ * counts once, and is completed only when the mentor confirmed, the mentor
+ * gave feedback and EVERY mentee gave feedback. Same rule and counting as the
+ * admin Sessions list, GetMentorSessionTotalsRaw and GetMentorRankingRaw
+ * (reporting/mentorship/query.ts), so the Mentors list, Find a Mentor, the
+ * KPI and the leaderboard always agree. Not profile.total_completed_sessions,
+ * a separately-maintained counter that can drift from this condition.
  */
 const completedSessionsCountFragment = (
   mentorIdColumn: SQLWrapper
 ) => sql<number>`(
-  select count(*) from session_requests csr
-  where csr.mentor_id = ${mentorIdColumn}
-    and csr.status = 'accepted'
-    and (csr.attendee_confirmations ? csr.mentor_id)
-    and exists (
-      select 1 from mentorship_feedback mf
-      where mf.session_request_id = csr.id and mf.submitted_by = csr.mentor_id
-    )
-    and exists (
-      select 1 from mentorship_feedback mf
-      where mf.session_request_id = csr.id and mf.submitted_by = csr.mentee_id
-    )
+  select count(*)
+  from ${sessionGroupsSql(sql`sr.mentor_id = ${mentorIdColumn}`)} g
+  where not g.is_rejected and g.is_completed
 )`
 
 export async function GetMentors(filters?: GetMentorFilters) {
@@ -1354,56 +1419,20 @@ export async function ResubmitSessionRequest(
 // Distinct from src/db/data-access/reporting/mentorship/query.ts, which only
 // feeds the precomputed cron snapshot and has no per-record ids to drill into.
 
-const sessionAttendeeConfirmedFragment = sql`(${sessionRequestsTable.attendee_confirmations} ? ${sessionRequestsTable.mentor_id})`
+// Sessions list status, per session group (see sessionGroupsSql). Rows
+// aliased `g`. session_requests.status never contains "completed"; "pending"
+// is the residual bucket, mirroring GetMentorSessionTotalsRaw.
+const sessionGroupStatusSql = sql`case
+  when g.is_rejected then 'rejected'
+  when g.is_completed then 'completed'
+  else 'pending'
+end`
 
-const sessionMentorFeedbackSubmittedFragment = sql`exists (
-  select 1 from ${mentorshipFeedbackTable}
-  where ${mentorshipFeedbackTable.session_request_id} = ${sessionRequestsTable.id}
-    and ${mentorshipFeedbackTable.submitted_by} = ${sessionRequestsTable.mentor_id}
-)`
-
-const sessionMenteeFeedbackSubmittedFragment = sql`exists (
-  select 1 from ${mentorshipFeedbackTable}
-  where ${mentorshipFeedbackTable.session_request_id} = ${sessionRequestsTable.id}
-    and ${mentorshipFeedbackTable.submitted_by} = ${sessionRequestsTable.mentee_id}
-)`
-
-/**
- * session_requests.status never contains "completed" — it's derived the same
- * way incrementCompletedSessionsIfNowComplete (above) decides whether to bump
- * profile.total_completed_sessions: the mentor confirmed attendance AND
- * BOTH mentor and mentee submitted feedback for this session.
- */
-const buildSessionCompletedCondition = (): SQL =>
-  and(
-    eq(sessionRequestsTable.status, "accepted"),
-    sessionAttendeeConfirmedFragment,
-    sessionMentorFeedbackSubmittedFragment,
-    sessionMenteeFeedbackSubmittedFragment
-  ) as SQL
-
-const sessionStatusCaseFragment = sql<SessionListStatusFilter>`
-  case
-    when ${sessionRequestsTable.status} = 'rejected' then 'rejected'
-    when ${sessionRequestsTable.status} = 'accepted'
-      and ${sessionAttendeeConfirmedFragment}
-      and ${sessionMentorFeedbackSubmittedFragment}
-      and ${sessionMenteeFeedbackSubmittedFragment}
-    then 'completed'
-    else 'pending'
-  end
-`
-
-// "pending" is the residual bucket — mirrors the existing aggregate's
-// greatest(total - rejected - completed, 0) in reporting/mentorship/query.ts.
-const buildSessionListStatusCondition = (status?: SessionListStatusFilter) => {
-  if (status === "completed") return buildSessionCompletedCondition()
-  if (status === "rejected") return eq(sessionRequestsTable.status, "rejected")
+const sessionGroupStatusCondition = (status?: SessionListStatusFilter) => {
+  if (status === "completed") return sql`(not g.is_rejected and g.is_completed)`
+  if (status === "rejected") return sql`g.is_rejected`
   if (status === "pending")
-    return and(
-      ne(sessionRequestsTable.status, "rejected"),
-      not(buildSessionCompletedCondition())
-    )
+    return sql`(not g.is_rejected and not g.is_completed)`
   return undefined
 }
 
@@ -1454,80 +1483,107 @@ export async function GetMentorsList(
   return rows as unknown as RawMentorListRow[]
 }
 
+/**
+ * Admin Sessions list: one row per session (a group session is ONE row, not
+ * one per mentee). Mentee columns show the group's first mentee;
+ * mentee_count says how many mentees the session has. Search matches the
+ * mentor, the space name, or ANY mentee / topic in the group.
+ */
 export async function GetSessionsList(
   filters: SessionListFilters,
   page: number = 1,
   limit: number = 10
 ): Promise<RawSessionListRow[]> {
   const offset = (page - 1) * limit
-  const mentorUser = alias(usersTable, "mentor_user")
-  const menteeUser = alias(usersTable, "mentee_user")
-
   const search = filters.search?.trim()
-  const searchCondition = search
-    ? or(
-        ilike(sessionRequestsTable.topic, `%${search}%`),
-        ilike(mentorUser.first_name, `%${search}%`),
-        ilike(mentorUser.last_name, `%${search}%`),
-        ilike(mentorUser.email, `%${search}%`),
-        ilike(menteeUser.first_name, `%${search}%`),
-        ilike(menteeUser.last_name, `%${search}%`),
-        ilike(menteeUser.email, `%${search}%`)
-      )
+  const pattern = search ? `%${search}%` : null
+
+  const searchCondition = pattern
+    ? sql`(
+        mu.first_name ilike ${pattern}
+        or mu.last_name ilike ${pattern}
+        or mu.email ilike ${pattern}
+        or sp.space_name ilike ${pattern}
+        or exists (
+          select 1
+          from session_requests s2
+          join users m2 on m2.unique_id = s2.mentee_id
+          where s2.mentor_id = g.mentor_id
+            and ${sql.raw(sessionGroupKeySql("s2"))} = g.group_key
+            and (
+              s2.topic ilike ${pattern}
+              or m2.first_name ilike ${pattern}
+              or m2.last_name ilike ${pattern}
+              or m2.email ilike ${pattern}
+            )
+        )
+      )`
     : undefined
 
   const conditions = [
-    buildSessionListStatusCondition(filters.status),
+    sessionGroupStatusCondition(filters.status),
     searchCondition
   ].filter(Boolean) as SQL[]
 
-  const rows = await db
-    .select({
-      id: sessionRequestsTable.id,
-      session_date: sessionRequestsTable.session_date,
-      start_time: sessionRequestsTable.start_time,
-      end_time: sessionRequestsTable.end_time,
-      session_type: sessionRequestsTable.session_type,
-      topic: sessionRequestsTable.topic,
-      status: sessionStatusCaseFragment,
-      mentor_id: sessionRequestsTable.mentor_id,
-      mentor_first_name: mentorUser.first_name,
-      mentor_last_name: mentorUser.last_name,
-      mentor_email: mentorUser.email,
-      mentee_id: sessionRequestsTable.mentee_id,
-      mentee_first_name: menteeUser.first_name,
-      mentee_last_name: menteeUser.last_name,
-      mentee_email: menteeUser.email,
-      mentor_rating: sql<number | null>`(
-        select ${mentorshipFeedbackTable.rating} from ${mentorshipFeedbackTable}
-        where ${mentorshipFeedbackTable.session_request_id} = ${sessionRequestsTable.id}
-          and ${mentorshipFeedbackTable.submitted_by} = ${sessionRequestsTable.mentor_id}
-        limit 1
-      )`,
-      mentee_rating: sql<number | null>`(
-        select ${mentorshipFeedbackTable.rating} from ${mentorshipFeedbackTable}
-        where ${mentorshipFeedbackTable.session_request_id} = ${sessionRequestsTable.id}
-          and ${mentorshipFeedbackTable.submitted_by} = ${sessionRequestsTable.mentee_id}
-        limit 1
-      )`,
-      total_count: sql<number>`count(*) over()`
-    })
-    .from(sessionRequestsTable)
-    .innerJoin(
-      mentorUser,
-      eq(mentorUser.unique_id, sessionRequestsTable.mentor_id)
-    )
-    .innerJoin(
-      menteeUser,
-      eq(menteeUser.unique_id, sessionRequestsTable.mentee_id)
-    )
-    .where(conditions.length ? and(...conditions) : undefined)
-    .orderBy(
-      desc(sessionRequestsTable.session_date),
-      desc(sessionRequestsTable.start_time)
-    )
-    .limit(limit)
-    .offset(offset)
+  const rows = await db.execute(sql`
+    select
+      g.id,
+      g.session_date,
+      g.start_time,
+      g.end_time,
+      g.session_type,
+      -- group sessions are titled by their shared space, like My Engagements
+      case
+        when g.mentee_count > 1 then coalesce(sp.space_name, rep.topic)
+        else rep.topic
+      end as topic,
+      ${sessionGroupStatusSql} as status,
+      g.mentor_id,
+      mu.first_name as mentor_first_name,
+      mu.last_name as mentor_last_name,
+      mu.email as mentor_email,
+      rep.mentee_id,
+      me.first_name as mentee_first_name,
+      me.last_name as mentee_last_name,
+      me.email as mentee_email,
+      g.mentee_count,
+      -- every mentee of the session (first one first) with their own
+      -- rating, for the Mentee "+N" and Ratings tooltips
+      (
+        select json_agg(
+          json_build_object(
+            'id', m2.unique_id,
+            'name', trim(concat_ws(' ', m2.first_name, m2.last_name)),
+            'email', m2.email,
+            'rating', (
+              select mf.rating from mentorship_feedback mf
+              where mf.session_request_id = s2.id
+                and mf.submitted_by = s2.mentee_id
+              order by mf.id
+              limit 1
+            )
+          )
+          order by s2.id
+        )
+        from session_requests s2
+        join users m2 on m2.unique_id = s2.mentee_id
+        where s2.mentor_id = g.mentor_id
+          and ${sql.raw(sessionGroupKeySql("s2"))} = g.group_key
+      ) as mentees,
+      g.mentor_rating,
+      -- average of the mentees' ratings (each one is in the tooltip)
+      g.mentee_rating,
+      count(*) over() as total_count
+    from ${sessionGroupsSql()} g
+    join session_requests rep on rep.id = g.id
+    join users mu on mu.unique_id = g.mentor_id
+    join users me on me.unique_id = rep.mentee_id
+    left join spaces sp on sp.id = rep.space_id
+    ${conditions.length ? sql`where ${sql.join(conditions, sql` and `)}` : sql``}
+    order by g.session_date desc, g.start_time desc, g.id desc
+    limit ${limit}
+    offset ${offset}
+  `)
 
   return rows as unknown as RawSessionListRow[]
 }
@@ -1613,8 +1669,44 @@ export async function GetSessionById(sessionId: number) {
   })
   if (!session || !session.mentor || !session.mentee) return null
 
+  // A group session is one row per mentee: load every row of this session
+  // (same grouping as sessionGroupsSql) so all mentees and feedback show.
+  const isGroupSession =
+    session.session_type === "group" &&
+    session.status === "accepted" &&
+    !!session.availability_slot_id
+  const siblingIds = isGroupSession
+    ? (
+        await GetSessionRequestsBySlot(
+          session.availability_slot_id!,
+          session.mentor_id,
+          session.session_date,
+          session.start_time
+        )
+      ).map((s) => s.id)
+    : []
+  const sessionIds = siblingIds.length ? siblingIds : [sessionId]
+
+  const rows = await db.query.sessionRequestsTable.findMany({
+    where: inArray(sessionRequestsTable.id, sessionIds),
+    columns: { id: true, attendee_confirmations: true },
+    with: {
+      mentee: {
+        columns: {
+          unique_id: true,
+          first_name: true,
+          last_name: true,
+          email: true
+        }
+      }
+    },
+    orderBy: asc(sessionRequestsTable.id)
+  })
+  // First mentee = the one the Sessions list row shows (the lowest row id)
+  const mentees = rows.flatMap((r) => (r.mentee ? [r.mentee] : []))
+
   const feedback = await db.query.mentorshipFeedbackTable.findMany({
-    where: eq(mentorshipFeedbackTable.session_request_id, sessionId)
+    where: inArray(mentorshipFeedbackTable.session_request_id, sessionIds)
   })
 
   // Sessions accepted before space_id was saved have no linked space; fall
@@ -1654,18 +1746,27 @@ export async function GetSessionById(sessionId: number) {
     isSpaceArchived = !!archivedRow
   }
 
-  const mentorConfirmed = !!(
-    session.attendee_confirmations as Record<string, string> | null
-  )?.[session.mentor_id]
+  // Same completed rule as the Sessions list (sessionGroupsSql): mentor
+  // confirmed, mentor gave feedback, and every mentee gave feedback.
+  const mentorConfirmed = rows.some(
+    (r) =>
+      !!(r.attendee_confirmations as Record<string, string> | null)?.[
+        session.mentor_id
+      ]
+  )
   const mentorSubmittedFeedback = feedback.some(
     (f) => f.submitted_by === session.mentor_id
   )
+  const everyMenteeSubmittedFeedback =
+    mentees.length > 0 &&
+    mentees.every((m) => feedback.some((f) => f.submitted_by === m.unique_id))
   const status: SessionListStatusFilter =
     session.status === "rejected"
       ? "rejected"
       : session.status === "accepted" &&
           mentorConfirmed &&
-          mentorSubmittedFeedback
+          mentorSubmittedFeedback &&
+          everyMenteeSubmittedFeedback
         ? "completed"
         : "pending"
 
@@ -1677,6 +1778,7 @@ export async function GetSessionById(sessionId: number) {
     spaceChannelSlug,
     isSpaceArchived,
     status,
+    mentees,
     feedback
   }
 }
