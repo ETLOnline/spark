@@ -32,13 +32,14 @@ export const MentorshipReportSchema = z.object({
     .optional(),
   sessions: z.object({
     total: z.number(),
-    // "completed" comes from profile.total_completed_sessions (same counter
-    // the public /mentors listing shows), not a session_requests.status
-    // value. "pending" is derived (total - rejected - completed), so this is
-    // an approximation, not an exact row-level breakdown.
+    // Per session group, same status rule as the admin Sessions table
+    // (sessionGroupStatusSql in db/data-access/mentor/query.ts).
     pending: z.number(),
     completed: z.number(),
-    rejected: z.number()
+    rejected: z.number(),
+    // Optional only because snapshots saved before they existed lack them.
+    upcoming: z.number().optional(),
+    overdue: z.number().optional()
   }),
   ranking: z.object({
     users: z.array(MentorshipRankingUserSchema)

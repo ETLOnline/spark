@@ -19,6 +19,7 @@ import {
   SQLWrapper
 } from "drizzle-orm"
 import { alias } from "drizzle-orm/pg-core"
+import moment from "moment-timezone"
 import { db } from "../.."
 import { recurrencesOverlap, toEndMins, toMins } from "@/src/utils/time"
 import { splitUtcToLocal, toUtcStorage } from "@/src/utils/timezone"
@@ -272,6 +273,35 @@ const sessionGroupKeySql = (sr: string) => `case
   else concat_ws('|', 'r', ${sr}.id)
 end`
 
+/** Format of start_at/end_at (see toUtcStorage in utils/timezone). */
+const SESSION_UTC_FORMAT = "YYYY-MM-DD HH:mm:ss.SSSSSS+00"
+
+/**
+ * True when the row's start time has passed. start_at is a true UTC instant,
+ * compared to the DB's now(). Rows without start_at (not backfilled yet) fall
+ * back to the naive session_date + start_time against the app server's local
+ * time, like deriveEngagementStatus does. Built per call so "now" isn't
+ * frozen at module load. `sr` is a code-constant SQL alias.
+ */
+const sessionStartedSql = (sr: string) => sql`case
+  when ${sql.raw(sr)}.start_at is not null
+    then ${sql.raw(sr)}.start_at::timestamptz <= now()
+  else (${sql.raw(sr)}.session_date || ' ' || ${sql.raw(sr)}.start_time)::timestamp
+    <= ${moment().format("YYYY-MM-DD HH:mm:ss")}::timestamp
+end`
+
+/** Same rule as sessionStartedSql, for a row already loaded in JS. */
+const hasSessionStarted = (s: {
+  start_at: string | null
+  session_date: string
+  start_time: string
+}) =>
+  s.start_at
+    ? !moment.utc(s.start_at, SESSION_UTC_FORMAT).isAfter(moment())
+    : !moment(`${s.session_date} ${s.start_time}`, "YYYY-MM-DD HH:mm").isAfter(
+        moment()
+      )
+
 /**
  * One row per session group: `id` is the group's first session_requests row
  * (used for links), plus completion and ratings for the whole group.
@@ -291,6 +321,9 @@ export const sessionGroupsSql = (where?: SQL) => sql`(
     min(sr.session_type) as session_type,
     count(*) as mentee_count,
     bool_and(sr.status = 'rejected') as is_rejected,
+    bool_or(sr.status = 'accepted') as is_accepted,
+    -- rows of one session group share the same date and start time
+    bool_or(${sessionStartedSql("sr")}) as is_started,
     (
       bool_or(sr.status = 'accepted')
       and bool_or(sr.attendee_confirmations ? sr.mentor_id)
@@ -1439,21 +1472,21 @@ export async function ResubmitSessionRequest(
 // feeds the precomputed cron snapshot and has no per-record ids to drill into.
 
 // Sessions list status, per session group (see sessionGroupsSql). Rows
-// aliased `g`. session_requests.status never contains "completed"; "pending"
-// is the residual bucket, mirroring GetMentorSessionTotalsRaw.
-const sessionGroupStatusSql = sql`case
+// aliased `g`. session_requests.status never contains "completed". Accepted
+// but not completed is "upcoming" before the start time and "overdue" from
+// then on (attendance/feedback still missing); "pending" is everything not
+// accepted yet. Shared with GetMentorSessionTotalsRaw (the snapshot) so the
+// table, filters and chart always agree.
+export const sessionGroupStatusSql = sql<SessionListStatusFilter>`case
   when g.is_rejected then 'rejected'
   when g.is_completed then 'completed'
+  when g.is_accepted and g.is_started then 'overdue'
+  when g.is_accepted then 'upcoming'
   else 'pending'
 end`
 
-const sessionGroupStatusCondition = (status?: SessionListStatusFilter) => {
-  if (status === "completed") return sql`(not g.is_rejected and g.is_completed)`
-  if (status === "rejected") return sql`g.is_rejected`
-  if (status === "pending")
-    return sql`(not g.is_rejected and not g.is_completed)`
-  return undefined
-}
+const sessionGroupStatusCondition = (status?: SessionListStatusFilter) =>
+  status ? sql`(${sessionGroupStatusSql}) = ${status}` : undefined
 
 export async function GetMentorsList(
   filters: MentorListFilters,
@@ -1779,15 +1812,19 @@ export async function GetSessionById(sessionId: number) {
   const everyMenteeSubmittedFeedback =
     mentees.length > 0 &&
     mentees.every((m) => feedback.some((f) => f.submitted_by === m.unique_id))
+  // Then upcoming / overdue / pending, same as sessionGroupStatusSql.
   const status: SessionListStatusFilter =
     session.status === "rejected"
       ? "rejected"
-      : session.status === "accepted" &&
-          mentorConfirmed &&
-          mentorSubmittedFeedback &&
-          everyMenteeSubmittedFeedback
-        ? "completed"
-        : "pending"
+      : session.status !== "accepted"
+        ? "pending"
+        : mentorConfirmed &&
+            mentorSubmittedFeedback &&
+            everyMenteeSubmittedFeedback
+          ? "completed"
+          : hasSessionStarted(session)
+            ? "overdue"
+            : "upcoming"
 
   return {
     session,

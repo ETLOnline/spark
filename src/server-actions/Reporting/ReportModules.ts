@@ -411,7 +411,9 @@ export const GetMentorshipReportModuleAction = CreateServerAction(
           total: Number(sessions.total),
           pending: Number(sessions.pending),
           completed: Number(sessions.completed),
-          rejected: Number(sessions.rejected)
+          rejected: Number(sessions.rejected),
+          upcoming: Number(sessions.upcoming ?? 0),
+          overdue: Number(sessions.overdue ?? 0)
         },
         ranking: {
           users: rankingRows.map((row) => ({

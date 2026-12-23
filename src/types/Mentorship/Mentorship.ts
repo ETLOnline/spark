@@ -23,7 +23,17 @@ export interface MentorListItem {
   sessionsCompleted: number
 }
 
-export type SessionListStatusFilter = "completed" | "pending" | "rejected"
+/**
+ * Admin session status. upcoming = accepted, start time not reached yet;
+ * overdue = accepted, start time passed, not completed (attendance/feedback
+ * missing); pending = not accepted yet.
+ */
+export type SessionListStatusFilter =
+  | "completed"
+  | "upcoming"
+  | "overdue"
+  | "pending"
+  | "rejected"
 
 export interface SessionListFilters {
   status?: SessionListStatusFilter
