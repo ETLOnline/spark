@@ -1106,37 +1106,132 @@ export async function GetSessionRequestsBySlot(
 }
 
 /**
+ * Start (timestamptz) of a session's NEXT occurrence that hasn't started yet.
+ * Alias `sr` = session_requests, `series_tz` = the series' time zone.
+ * A recurring (daily/weekly) request is ONE row whose start_at is the first
+ * occurrence; later occurrences are start_at + k days/weeks. The step is
+ * taken in the series' local time so 09:00 stays 09:00 across DST changes.
+ * For a non-recurring row this is just start_at.
+ */
+const nextOccurrenceSql = sql.raw(`case
+  when sr.repeat_type in ('daily', 'weekly') then (
+    (sr.start_at::timestamptz at time zone series_tz)
+    + greatest(0, ceil(
+        extract(epoch from (
+          (now() at time zone series_tz)
+          - (sr.start_at::timestamptz at time zone series_tz)
+        )) / (case sr.repeat_type when 'daily' then 1 else 7 end * 86400)
+      ))
+      * case sr.repeat_type when 'daily' then 1 else 7 end
+      * interval '1 day'
+  ) at time zone series_tz
+  else sr.start_at::timestamptz
+end`)
+
+/**
+ * Accepted sessions with the start/end of their next occurrence
+ * (`next_start` / `next_end`), worked out in the series' own time zone: the
+ * slot's (snapshotted when it was saved), else the mentor's profile time
+ * zone. `in_series` is false once a recurring series is past its
+ * repeat_end_date.
+ */
+const reminderCandidatesSql = sql`
+  select
+    session_occurrence.id,
+    session_occurrence.repeat_type,
+    session_occurrence.reminder_sent,
+    session_occurrence.series_tz,
+    session_occurrence.next_start,
+    -- same length as the first occurrence
+    case
+      when session_occurrence.end_at is not null
+      then session_occurrence.next_start + (
+        session_occurrence.end_at::timestamptz
+        - session_occurrence.start_at::timestamptz
+      )
+    end as next_end,
+    (
+      session_occurrence.repeat_type not in ('daily', 'weekly')
+      or session_occurrence.repeat_end_date is null
+      or (
+        session_occurrence.next_start at time zone session_occurrence.series_tz
+      )::date <= session_occurrence.repeat_end_date::date
+    ) as in_series
+  from (
+    select sr.id, sr.repeat_type, sr.repeat_end_date, sr.reminder_sent,
+      sr.start_at, sr.end_at, zone.series_tz,
+      ${nextOccurrenceSql} as next_start
+    from session_requests sr
+    left join mentor_availability_slots slot on slot.id = sr.availability_slot_id
+    left join profile p on p.user_id = sr.mentor_id
+    cross join lateral (
+      select coalesce(slot.timezone, p.timezone, ${DEFAULT_TIMEZONE}) as series_tz
+    ) zone
+    where sr.status = 'accepted' and sr.start_at is not null
+  ) session_occurrence
+`
+
+/**
  * Session reminder (run by the reminder cron every
  * SESSION_REMINDER_MINUTES_BEFORE minutes). Claims every accepted session
- * that starts within the next SESSION_REMINDER_MINUTES_BEFORE minutes and
- * hasn't had its reminder yet, setting reminder_sent = true in the SAME
- * statement — so repeated or overlapping cron runs can never pick a session
- * twice — then returns those sessions with what the reminder email needs
- * (mentor, mentee, their time zones, the space).
+ * whose next occurrence starts within the next SESSION_REMINDER_MINUTES_BEFORE
+ * minutes and hasn't had its reminder yet, setting reminder_sent = true in
+ * the SAME statement — so repeated or overlapping cron runs can never pick an
+ * occurrence twice — then returns those sessions with what the reminder email
+ * needs (mentor, mentee, their time zones, the space, and the occurrence's
+ * start/end).
  *
- * - Uses start_at, the session's true UTC start. Rows without start_at (not
- *   backfilled yet by BackfillSessionRequestStartAtSeed) are skipped.
- * - Sessions that already started are skipped, so a late or missed cron run
- *   never sends a reminder after the session began.
+ * - One-off sessions: the occurrence is start_at; reminder_sent stays true.
+ * - Recurring (daily/weekly) sessions are one row for the whole series, so
+ *   reminder_sent means "the CURRENT occurrence was reminded". Step 1 resets
+ *   it once that occurrence has started (its next occurrence is then outside
+ *   the reminder window), so the next occurrence gets its own reminder. No
+ *   extra column needed.
+ * - Rows without start_at (not backfilled yet) are skipped; occurrences that
+ *   already started are never reminded; a series stops at repeat_end_date.
  * - One row per mentee: a group session returns one row per accepted mentee
  *   (the caller sends the mentor a single email per group).
- * - reminder_sent is a single flag per row, so a recurring (daily/weekly)
- *   session is reminded for its first occurrence (start_at) only.
  */
 export async function ClaimSessionsDueForReminder() {
-  const claimed = await db
-    .update(sessionRequestsTable)
-    .set({ reminder_sent: true })
-    .where(
-      and(
-        eq(sessionRequestsTable.status, "accepted"),
-        eq(sessionRequestsTable.reminder_sent, false),
-        isNotNull(sessionRequestsTable.start_at),
-        sql`${sessionRequestsTable.start_at}::timestamptz > now()`,
-        sql`${sessionRequestsTable.start_at}::timestamptz <= now() + ${SESSION_REMINDER_MINUTES_BEFORE} * interval '1 minute'`
-      )
-    )
-    .returning({ id: sessionRequestsTable.id })
+  const inReminderWindowSql = sql`candidate.next_start > now()
+    and candidate.next_start <= now() + ${SESSION_REMINDER_MINUTES_BEFORE} * interval '1 minute'`
+
+  // 1. Recurring series whose reminded occurrence has started: ready for the next one
+  await db.execute(sql`
+    update session_requests sr
+    set reminder_sent = false
+    from (${reminderCandidatesSql}) candidate
+    where sr.id = candidate.id
+      and sr.reminder_sent = true
+      and candidate.repeat_type in ('daily', 'weekly')
+      and not (${inReminderWindowSql})
+  `)
+
+  // 2. Claim every occurrence due within the window
+  const claimed = (await db.execute(sql`
+    update session_requests sr
+    set reminder_sent = true
+    from (${reminderCandidatesSql}) candidate
+    where sr.id = candidate.id
+      and sr.reminder_sent = false
+      and candidate.in_series
+      and ${inReminderWindowSql}
+    returning
+      sr.id,
+      candidate.series_tz,
+      -- local date/time pieces for toUtcStorage
+      to_char(candidate.next_start at time zone candidate.series_tz, 'YYYY-MM-DD') as start_date,
+      to_char(candidate.next_start at time zone candidate.series_tz, 'HH24:MI') as start_time,
+      to_char(candidate.next_end at time zone candidate.series_tz, 'YYYY-MM-DD') as end_date,
+      to_char(candidate.next_end at time zone candidate.series_tz, 'HH24:MI') as end_time
+  `)) as unknown as {
+    id: number
+    series_tz: string
+    start_date: string
+    start_time: string
+    end_date: string | null
+    end_time: string | null
+  }[]
 
   if (claimed.length === 0) return []
 
@@ -1147,10 +1242,12 @@ export async function ClaimSessionsDueForReminder() {
     email: true
   } as const
 
-  return db.query.sessionRequestsTable.findMany({
+  const occurrences = new Map(claimed.map((row) => [Number(row.id), row]))
+
+  const rows = await db.query.sessionRequestsTable.findMany({
     where: inArray(
       sessionRequestsTable.id,
-      claimed.map((row) => row.id)
+      claimed.map((row) => Number(row.id))
     ),
     with: {
       mentor: {
@@ -1165,6 +1262,28 @@ export async function ClaimSessionsDueForReminder() {
       space: { columns: { id: true, space_name: true, space_slug: true } }
     },
     orderBy: asc(sessionRequestsTable.id)
+  })
+
+  // The occurrence being reminded (for a recurring series, not start_at),
+  // in the same UTC storage format as start_at/end_at
+  return rows.map((row) => {
+    const occurrence = occurrences.get(row.id)!
+    return {
+      ...row,
+      occurrence_start_at: toUtcStorage(
+        occurrence.start_date,
+        occurrence.start_time,
+        occurrence.series_tz
+      ),
+      occurrence_end_at:
+        occurrence.end_date && occurrence.end_time
+          ? toUtcStorage(
+              occurrence.end_date,
+              occurrence.end_time,
+              occurrence.series_tz
+            )
+          : null
+    }
   })
 }
 

@@ -52,17 +52,19 @@ export async function notifySessionReminders(rows: ReminderSession[]) {
 
   for (const sessionRows of groupIntoSessions(rows)) {
     const rep = sessionRows[0]
-    if (!rep.mentor || !rep.start_at) continue
+    if (!rep.mentor) continue
 
     const mentees = sessionRows.flatMap((r) => (r.mentee ? [r.mentee] : []))
     if (mentees.length === 0) continue
 
     const isGroup = rep.session_type === "group"
-    const start = parseUtcStorage(rep.start_at)
-    // end_at is filled together with start_at; fall back to the legacy
+    // The occurrence being reminded: start_at for a one-off session, the
+    // next date of the series for a recurring (daily/weekly) one.
+    const start = parseUtcStorage(rep.occurrence_start_at)
+    // occurrence_end_at comes from end_at; fall back to the legacy
     // wall-clock times (midnight-safe) only to work out the duration.
-    const end = rep.end_at
-      ? parseUtcStorage(rep.end_at)
+    const end = rep.occurrence_end_at
+      ? parseUtcStorage(rep.occurrence_end_at)
       : start
           .clone()
           .add(
@@ -93,14 +95,14 @@ export async function notifySessionReminders(rows: ReminderSession[]) {
       startsIn: `${minutesLeft} minute${minutesLeft === 1 ? "" : "s"}`,
       sessionTitle,
       mentorName: fullName(rep.mentor),
-      menteeLabel: mentees.length > 1 ? "Mentees" : "Mentee",
-      menteeNames: mentees.map(fullName).join(", "),
       duration: formatDuration(end.diff(start, "minutes")),
       sessionLink
     }
 
-    // Mentor once per session, then every mentee
+    // Mentor once per session (sees every mentee), then every mentee (sees
+    // only themselves — mentees never see the group's other mentees)
     for (const recipient of [rep.mentor, ...mentees]) {
+      const visibleMentees = recipient === rep.mentor ? mentees : [recipient]
       const timezone = recipient.profile?.timezone || DEFAULT_TIMEZONE
       const localStart = start.clone().tz(timezone)
       const localEnd = end.clone().tz(timezone)
@@ -112,6 +114,8 @@ export async function notifySessionReminders(rows: ReminderSession[]) {
           payload: {
             ...shared,
             recipientName: fullName(recipient),
+            menteeLabel: visibleMentees.length > 1 ? "Mentees" : "Mentee",
+            menteeNames: visibleMentees.map(fullName).join(", "),
             sessionDate: localStart.format("dddd, MMM D, YYYY"),
             sessionTime: `${localStart.format("h:mm A")} – ${localEnd.format("h:mm A")}`,
             timezone
