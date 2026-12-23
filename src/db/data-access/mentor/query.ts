@@ -35,7 +35,11 @@ import {
   usersTable
 } from "../../schema"
 import { ENGAGED_MENTEES_PAGE_LIMIT } from "@/src/utils/constants"
-import { DEFAULT_TIMEZONE, permissions } from "@/src/utils/constants"
+import {
+  DEFAULT_TIMEZONE,
+  permissions,
+  SESSION_REMINDER_MINUTES_BEFORE
+} from "@/src/utils/constants"
 import { getRoleIdsWithPermission } from "../permissions/query"
 import {
   MentorListFilters,
@@ -1099,6 +1103,69 @@ export async function GetSessionRequestsBySlot(
         eq(sessionRequestsTable.status, "accepted")
       )
     )
+}
+
+/**
+ * Session reminder (run by the reminder cron every
+ * SESSION_REMINDER_MINUTES_BEFORE minutes). Claims every accepted session
+ * that starts within the next SESSION_REMINDER_MINUTES_BEFORE minutes and
+ * hasn't had its reminder yet, setting reminder_sent = true in the SAME
+ * statement — so repeated or overlapping cron runs can never pick a session
+ * twice — then returns those sessions with what the reminder email needs
+ * (mentor, mentee, their time zones, the space).
+ *
+ * - Uses start_at, the session's true UTC start. Rows without start_at (not
+ *   backfilled yet by BackfillSessionRequestStartAtSeed) are skipped.
+ * - Sessions that already started are skipped, so a late or missed cron run
+ *   never sends a reminder after the session began.
+ * - One row per mentee: a group session returns one row per accepted mentee
+ *   (the caller sends the mentor a single email per group).
+ * - reminder_sent is a single flag per row, so a recurring (daily/weekly)
+ *   session is reminded for its first occurrence (start_at) only.
+ */
+export async function ClaimSessionsDueForReminder() {
+  const claimed = await db
+    .update(sessionRequestsTable)
+    .set({ reminder_sent: true })
+    .where(
+      and(
+        eq(sessionRequestsTable.status, "accepted"),
+        eq(sessionRequestsTable.reminder_sent, false),
+        isNotNull(sessionRequestsTable.start_at),
+        sql`${sessionRequestsTable.start_at}::timestamptz > now()`,
+        sql`${sessionRequestsTable.start_at}::timestamptz <= now() + ${SESSION_REMINDER_MINUTES_BEFORE} * interval '1 minute'`
+      )
+    )
+    .returning({ id: sessionRequestsTable.id })
+
+  if (claimed.length === 0) return []
+
+  const userColumns = {
+    unique_id: true,
+    first_name: true,
+    last_name: true,
+    email: true
+  } as const
+
+  return db.query.sessionRequestsTable.findMany({
+    where: inArray(
+      sessionRequestsTable.id,
+      claimed.map((row) => row.id)
+    ),
+    with: {
+      mentor: {
+        columns: userColumns,
+        with: { profile: { columns: { timezone: true } } }
+      },
+      mentee: {
+        columns: userColumns,
+        with: { profile: { columns: { timezone: true } } }
+      },
+      // Mentorship session spaces are always independent (no channel)
+      space: { columns: { id: true, space_name: true, space_slug: true } }
+    },
+    orderBy: asc(sessionRequestsTable.id)
+  })
 }
 
 /** Batch-confirm a user's attendance across multiple session_request rows (group session). */
