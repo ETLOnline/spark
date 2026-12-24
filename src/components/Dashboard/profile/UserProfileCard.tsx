@@ -1,4 +1,4 @@
-import { LinkIcon, PencilIcon, MailIcon, Star, ShieldCheck } from "lucide-react"
+import { LinkIcon, PencilIcon, MailIcon, Star } from "lucide-react"
 import EditProfileModal from "./edit-profile-modal"
 import { TooltipProvider } from "@radix-ui/react-tooltip"
 import { Tooltip, TooltipContent, TooltipTrigger } from "../../ui/tooltip"
@@ -19,10 +19,6 @@ type ProfileCardProps = {
   currentImageUrl?: string | null
   onFileChange: (e: React.ChangeEvent<HTMLInputElement>) => void
   isMyProfile?: boolean
-  /** Show the "Verify Identity" button next to the name (owner + unverified). */
-  showVerifyIdentity?: boolean
-  /** Opens the identity verification dialog (state lives in the parent). */
-  onVerifyIdentity?: () => void
 }
 
 export default function UserProfileCard({
@@ -30,9 +26,7 @@ export default function UserProfileCard({
   handleCopyUrl,
   currentImageUrl,
   onFileChange,
-  isMyProfile,
-  showVerifyIdentity,
-  onVerifyIdentity
+  isMyProfile
 }: ProfileCardProps) {
   const fileInputRef = useRef<HTMLInputElement>(null)
 
@@ -105,24 +99,6 @@ export default function UserProfileCard({
                     <TooltipContent>Copy profile URL</TooltipContent>
                   </Tooltip>
                 </TooltipProvider>
-
-                {/* Verify Identity — opens the identity verification dialog;
-                    hidden once verified (owner only). */}
-                {showVerifyIdentity && (
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={onVerifyIdentity}
-                    >
-                      <ShieldCheck className="h-4 w-4 mr-1.5" />
-                      Verify Identity
-                    </Button>
-                    <span className="text-[10px] font-semibold uppercase tracking-wide text-amber-600 bg-amber-500/15 rounded px-1.5 py-0.5">
-                      New
-                    </span>
-                  </div>
-                )}
               </div>
 
               <div className="shrink-0">
