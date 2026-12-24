@@ -20,7 +20,6 @@ interface Props {
   interests: SimpleTag[]
   isMentor?: boolean
   hasAvailability?: boolean
-  hideWhenComplete?: boolean
   /** Called after a successful save so the parent can refresh its own state. */
   onProfileUpdated?: (payload: { profile?: Partial<SelectProfile> }) => void
 }
@@ -32,7 +31,6 @@ export default function ProfileCompletionCard({
   interests: initialInterests,
   isMentor,
   hasAvailability,
-  hideWhenComplete,
   onProfileUpdated
 }: Props) {
   const [isOpen, setIsOpen] = useState(false)
@@ -72,12 +70,8 @@ export default function ProfileCompletionCard({
     onProfileUpdated?.({ profile: payload.profile })
   }
 
-  // Once complete, keep the card visible but collapse it down to just the
-  // title, description, percentage, and progress bar (no checklist/button) —
-  // unless the caller opts to hide it entirely at 100%.
-  const isComplete = percentage >= 100
-
-  if (hideWhenComplete && isComplete) return null
+  // Hidden entirely once the profile is 100% complete, for every role.
+  if (percentage >= 100) return null
 
   return (
     <>
@@ -85,19 +79,13 @@ export default function ProfileCompletionCard({
         <CardContent className="p-4 sm:p-6 space-y-4">
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-center gap-2">
-              {isComplete ? (
-                <CheckCircle2 className="h-5 w-5 text-primary" />
-              ) : (
-                <Sparkles className="h-5 w-5 text-primary" />
-              )}
+              <Sparkles className="h-5 w-5 text-primary" />
               <div>
                 <h3 className="font-semibold text-foreground">
-                  {isComplete ? "Profile Complete" : "Complete your profile"}
+                  Complete your profile
                 </h3>
                 <p className="text-sm text-muted-foreground">
-                  {isComplete
-                    ? "Nice work! Your profile is fully set up."
-                    : "A complete profile helps you stand out."}
+                  A complete profile helps you stand out.
                 </p>
               </div>
             </div>
@@ -111,32 +99,23 @@ export default function ProfileCompletionCard({
             className="h-2"
             indicatorClassName="spark-gradient-icon-bg rounded-full"
           />
-          {!isComplete && (
-            <>
-              <div className="flex flex-wrap gap-x-4 gap-y-2">
-                {items.map((item) => (
-                  <div
-                    key={item.key}
-                    className="flex items-center gap-1.5 text-sm"
-                  >
-                    {item.completed ? (
-                      <CheckCircle2 className="h-4 w-4 text-primary" />
-                    ) : (
-                      <Circle className="h-4 w-4 text-muted-foreground" />
-                    )}
-                    <span className="text-foreground">{item.label}</span>
-                  </div>
-                ))}
-              </div>
 
-              <Button
-                className="w-full sm:w-auto"
-                onClick={() => setIsOpen(true)}
-              >
-                Complete Profile
-              </Button>
-            </>
-          )}
+          <div className="flex flex-wrap gap-x-4 gap-y-2">
+            {items.map((item) => (
+              <div key={item.key} className="flex items-center gap-1.5 text-sm">
+                {item.completed ? (
+                  <CheckCircle2 className="h-4 w-4 text-primary" />
+                ) : (
+                  <Circle className="h-4 w-4 text-muted-foreground" />
+                )}
+                <span className="text-foreground">{item.label}</span>
+              </div>
+            ))}
+          </div>
+
+          <Button className="w-full sm:w-auto" onClick={() => setIsOpen(true)}>
+            Complete Profile
+          </Button>
         </CardContent>
       </Card>
 
