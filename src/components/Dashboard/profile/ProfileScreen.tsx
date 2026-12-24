@@ -77,7 +77,6 @@ import RecommendationsModal from "./RecommendationsModal"
 import { GetRecommendationAction } from "@/src/server-actions/Recommendation/recommendation"
 import moment from "moment"
 import ChangeCoverImageDialog from "./changeCoverImageDialog"
-import { EmailVerificationDialog } from "../../ProfileCompletion/EmailVerification/EmailVerificationDialog"
 import Image from "next/image"
 import { useAtomValue } from "jotai"
 import { userStore } from "@/src/store/user/userStore"
@@ -137,7 +136,6 @@ export default function ProfileScreen({
   const [selectedCertificate, setSelectedCertificate] =
     useState<SelectCertificate | null>(null)
   const [isChangeCoverImageOpen, setIsChangeCoverImageOpen] = useState(false)
-  const [isVerifyIdentityOpen, setIsVerifyIdentityOpen] = useState(false)
   const [isMyProfile, setIsMyProfile] = useState<boolean | undefined>(undefined)
 
   const [recommendations, setRecommendations] = useState<
@@ -545,8 +543,8 @@ export default function ProfileScreen({
     <EngagementsSection activeOnly={isStudent} />
   ) : null
 
-  // hideWhenComplete is student-only for now (SW-601 step 2): students hide the
-  // card at 100%, other roles keep the existing collapsed-at-100% behavior.
+  // The card hides itself at 100% for every role (handled inside
+  // ProfileCompletionCard). Its position differs per role (see placements below).
   const profileCompleteCard = isMyProfile ? (
     <ProfileCompletionCard
       user={displayUser}
@@ -555,7 +553,6 @@ export default function ProfileScreen({
       interests={profileInterests}
       isMentor={hasAvailabilityPermission}
       hasAvailability={isAvailable}
-      hideWhenComplete={isStudent}
       onProfileUpdated={(payload) => {
         if (payload.profile) {
           setProfile(
@@ -610,8 +607,6 @@ export default function ProfileScreen({
               handleCopyUrl={handleCopyUrl}
               onFileChange={handleFileChange}
               isMyProfile={isMyProfile}
-              showVerifyIdentity={!!isMyProfile && !profile?.verified}
-              onVerifyIdentity={() => setIsVerifyIdentityOpen(true)}
             />
 
             {/* Trust Engine Section  */}
@@ -1185,17 +1180,6 @@ export default function ProfileScreen({
         isChangeCoverImageOpen={isChangeCoverImageOpen}
         setIsChangeCoverImageOpen={setIsChangeCoverImageOpen}
         setUserCoverImage={setCoverImage}
-      />
-
-      <EmailVerificationDialog
-        open={isVerifyIdentityOpen}
-        userId={user.unique_id}
-        onOpenChange={setIsVerifyIdentityOpen}
-        onVerified={() =>
-          setProfile((prev) =>
-            prev ? ({ ...prev, verified: true } as SelectProfile) : prev
-          )
-        }
       />
     </>
   )
