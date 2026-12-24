@@ -142,10 +142,14 @@ export default function AdvisorRequestsView({
         <Table className="min-w-[72rem]">
           <TableHeader>
             <TableRow className="text-xs bg-muted/40 hover:bg-muted/40">
-              {ADVISOR_REQUEST_COLUMNS.map((c) => (
+              {ADVISOR_REQUEST_COLUMNS.map((c, i) => (
                 <TableHead
                   key={c}
-                  className="h-auto px-4 py-3 whitespace-nowrap"
+                  className={`h-auto px-4 py-3 whitespace-nowrap${
+                    i === ADVISOR_REQUEST_COLUMNS.length - 1
+                      ? " text-right"
+                      : ""
+                  }`}
                 >
                   {c}
                 </TableHead>

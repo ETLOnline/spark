@@ -236,7 +236,11 @@ export const GetAdvisorRequestCounts = async (advisorIds: string[]) => {
       count(*) filter (where ${status} = 'rejected') as rejected,
       count(*) filter (where ${status} = 'expired') as expired
     from ${advisorRequestsTable}
-    cross join lateral jsonb_array_elements_text(coalesce(${advisorRequestsTable.advisor_ids}, '[]'::jsonb)) as a(id)
+    -- distinct: legacy rows may list the same advisor more than once
+    cross join lateral (
+      select distinct x
+      from jsonb_array_elements_text(coalesce(${advisorRequestsTable.advisor_ids}, '[]'::jsonb)) as x
+    ) as a(id)
     where a.id in ${advisorIds}
       and ${routedToAdvisorSql(advisorId)}
     group by a.id
