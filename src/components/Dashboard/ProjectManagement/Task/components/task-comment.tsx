@@ -1,5 +1,12 @@
 "use client"
-import { useState, useEffect, Dispatch, SetStateAction, use } from "react"
+import {
+  useState,
+  useEffect,
+  useRef,
+  useCallback,
+  Dispatch,
+  SetStateAction
+} from "react"
 import { Button } from "@/src/components/ui/button"
 import Tiptap from "@/src/components/common/Tiptap/TiptapRichEditor"
 import { Avatar, AvatarFallback, AvatarImage } from "@/src/components/ui/avatar"
@@ -21,7 +28,6 @@ import { MoreVertical } from "lucide-react"
 import {
   CreateTaskCommentAction,
   DeleteTaskCommentAction,
-  GetTaskCommentsAction,
   UpdateTaskCommentAction
 } from "@/src/server-actions/Tasks/TaskComment"
 import {
@@ -63,12 +69,26 @@ export function TaskComment({
   const [isAddingComment, setIsAddingComment] = useState(false)
   const [isEditing, setIsEditing] = useState(false)
   const [comments, setComments] = useState<SelectTaskComment[]>([])
-  const [offset, setOffset] = useState(0)
-  const [hasMoreComments, setHasMoreComments] = useState(true)
   const [isConfirmDeleteOpen, setIsConfirmDeleteOpen] = useState(false)
   const [CommentToDelete, setCommentToDelete] = useState<number | null>(null)
   const [CommentToUpdate, setCommentToUpdate] = useState<number | null>(null)
   const [totalCount, setTotalCount] = useState(0)
+  const [loadingComments, setLoadingComments] = useState(false)
+  const [commentsError, setCommentsError] = useState<string | null>(null)
+
+  // Current comments length + current taskId, read inside loadComments without
+  // re-creating it: the length drives the Load More offset, and the taskId lets
+  // us discard responses that arrive after the user switched tasks.
+  const commentsRef = useRef<SelectTaskComment[]>([])
+  const taskIdRef = useRef(taskId)
+  useEffect(() => {
+    commentsRef.current = comments
+  }, [comments])
+  useEffect(() => {
+    taskIdRef.current = taskId
+  }, [taskId])
+
+  const hasMoreComments = comments.length < totalCount
 
   const [lightboxOpen, setLightboxOpen] = useState(false)
   const [lightboxImages, setLightboxImages] = useState<string[]>([])
@@ -81,9 +101,6 @@ export function TaskComment({
     triggerCreateComment
   ] = useServerAction(CreateTaskCommentAction)
 
-  const [loadingComments, getCommentsRes, getCommentsErr, triggerGetComments] =
-    useServerAction(GetTaskCommentsAction)
-
   const [updateCommentLoading, , , UpdateComment] = useServerAction(
     UpdateTaskCommentAction
   )
@@ -92,20 +109,74 @@ export function TaskComment({
     DeleteTaskCommentAction
   )
 
-  const GetComments = (reset = false) => {
-    if (!taskId) return
-    triggerGetComments({
-      taskId,
-      limit: COMMENTS_PER_LOAD,
-      offset: reset ? 0 : offset
-    })
-  }
+  // Load a page of comments via the GET route. reset=true loads the first page
+  // (offset 0, newest comments); otherwise it loads the next page starting at
+  // the current comment count. The response is awaited and applied here with
+  // functional updates, and stale responses (task switched mid-flight) are
+  // dropped by comparing the requested taskId against the latest one.
+  const loadComments = useCallback(
+    async (reset: boolean) => {
+      if (!taskId) return
+      const requestedTaskId = taskId
+      const offset = reset ? 0 : commentsRef.current.length
 
+      setLoadingComments(true)
+      setCommentsError(null)
+      try {
+        const params = new URLSearchParams({
+          taskId: requestedTaskId,
+          limit: String(COMMENTS_PER_LOAD),
+          offset: String(offset)
+        })
+        const res = await fetch(`/api/app/task-comments?${params.toString()}`)
+        const body = await res.json()
+
+        // Drop out-of-date responses — the user may have switched tasks while
+        // this request was in flight.
+        if (requestedTaskId !== taskIdRef.current) return
+
+        if (!res.ok || !body?.success || !body?.data) {
+          setCommentsError(body?.error || "Failed to load comments")
+          return
+        }
+
+        const { comments: newComments, totalCount: serverTotal } = body.data
+        setTotalCount(Number(serverTotal) || 0)
+        if (reset) {
+          setComments(newComments)
+        } else {
+          setComments((prev) => {
+            const existingIds = new Set(prev.map((c) => c.id))
+            return [
+              ...prev,
+              ...newComments.filter(
+                (c: SelectTaskComment) => !existingIds.has(c.id)
+              )
+            ]
+          })
+        }
+      } catch (err) {
+        if (requestedTaskId !== taskIdRef.current) return
+        console.error("Error loading task comments:", err)
+        setCommentsError("Failed to load comments")
+      } finally {
+        if (requestedTaskId === taskIdRef.current) setLoadingComments(false)
+      }
+    },
+    [taskId]
+  )
+
+  // Load on taskId change (not gated on isOpen — the full task page never
+  // passes it), resetting prior state so comments from a previously opened
+  // task can't linger when switching tasks inside the modal.
   useEffect(() => {
-    if (!taskId || !isOpen) return
-
-    GetComments(true)
-  }, [taskId, isOpen])
+    if (!taskId) return
+    setComments([])
+    commentsRef.current = []
+    setTotalCount(0)
+    setCommentsError(null)
+    loadComments(true)
+  }, [taskId, loadComments])
 
   useEffect(() => {
     if (!projectId) return
@@ -119,18 +190,11 @@ export function TaskComment({
   }, [projectId])
 
   useEffect(() => {
-    if (offset > 0) GetComments()
-  }, [offset])
-
-  useEffect(() => {
     if (refetchComments) {
-      setComments([])
-      setOffset(0)
-      setHasMoreComments(true)
-      GetComments(true)
+      loadComments(true)
       setRefetchComments?.(false)
     }
-  }, [refetchComments])
+  }, [refetchComments, loadComments, setRefetchComments])
 
   useEffect(() => {
     if (createCommentRes?.success && createCommentRes?.data) {
@@ -155,29 +219,6 @@ export function TaskComment({
     }
   }, [createCommentRes, authUser])
 
-  useEffect(() => {
-    if (getCommentsRes?.success && getCommentsRes?.data) {
-      const { comments: newComments, totalCount: serverTotal } =
-        getCommentsRes.data
-
-      setTotalCount(serverTotal)
-
-      if (offset === 0) {
-        setComments(newComments)
-      } else {
-        setComments((prev) => {
-          const existingIds = new Set(prev.map((c) => c.id))
-          const filtered = newComments.filter((c) => !existingIds.has(c.id))
-          return [...prev, ...filtered]
-        })
-      }
-
-      if (comments.length + newComments.length >= serverTotal) {
-        setHasMoreComments(false)
-      }
-    }
-  }, [getCommentsRes, offset])
-
   const handleSubmit = () => {
     if (isAddingComment) {
       handleAddComment()
@@ -197,7 +238,7 @@ export function TaskComment({
   }
 
   const handleLoadMore = () => {
-    setOffset((prev) => prev + COMMENTS_PER_LOAD)
+    loadComments(false)
   }
 
   const availableUsers = mentionUsers.filter(
@@ -213,6 +254,7 @@ export function TaskComment({
       setComments((prevComments) =>
         prevComments.filter((comment) => comment.id !== commentId)
       )
+      setTotalCount((prev) => Math.max(0, prev - 1))
 
       toast({
         title: "Comment deleted successfully",
@@ -447,6 +489,17 @@ export function TaskComment({
         ) : loadingComments ? (
           <div className="text-center py-4 text-muted-foreground">
             Loading comments...
+          </div>
+        ) : commentsError ? (
+          <div className="flex flex-col items-center gap-2 py-4 text-center">
+            <p className="text-sm text-muted-foreground">{commentsError}</p>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => loadComments(true)}
+            >
+              Retry
+            </Button>
           </div>
         ) : (
           <div className="text-center py-4 text-muted-foreground">

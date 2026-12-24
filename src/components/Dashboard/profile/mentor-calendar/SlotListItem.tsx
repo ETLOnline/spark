@@ -21,14 +21,16 @@ import {
   TooltipTrigger
 } from "@/src/components/ui/tooltip"
 import { usePermissionChecker } from "@/src/hooks/usePermissionChecker"
-import { SelectMentorAvailability, SelectSessionRequest } from "@/src/db/schema"
+import { SelectSessionRequest } from "@/src/db/schema"
 import {
   countOverlappingRequests,
   formatSuggestedSlotDates,
   formatTime,
   getStartTimeOptions,
   getUnavailableRangesForRequest,
+  isPastDate,
   isSlotFullyBooked,
+  LocalAvailabilitySlot,
   myAcceptedRequestsFor,
   myPendingRequestFor,
   myRejectedRequestFor,
@@ -38,7 +40,7 @@ import {
 } from "./mentorCalendarUtils"
 
 interface SlotListItemProps {
-  slot: SelectMentorAvailability
+  slot: LocalAvailabilitySlot
   isMyProfile: boolean
   selectedDate: Date
   myRequests: SelectSessionRequest[]
@@ -54,13 +56,13 @@ interface SlotListItemProps {
   onDeleteOccurrence: (slotId: number, date: Date) => void
   pendingEditId: number | null
   onTogglePendingEdit: (slotId: number | null) => void
-  onEditSlot: (slot: SelectMentorAvailability) => void
-  onEditOccurrence: (slot: SelectMentorAvailability, date: Date) => void
-  onRequestSlot: (slot: SelectMentorAvailability) => void
+  onEditSlot: (slot: LocalAvailabilitySlot) => void
+  onEditOccurrence: (slot: LocalAvailabilitySlot, date: Date) => void
+  onRequestSlot: (slot: LocalAvailabilitySlot) => void
   suggestedRequest: SelectSessionRequest | null
   isConfirming?: boolean
   onConfirmSuggestedSlot: (
-    slot: SelectMentorAvailability,
+    slot: LocalAvailabilitySlot,
     requestId: number
   ) => void
 }
@@ -106,6 +108,7 @@ export function SlotListItem({
   const rejectedRequest = !isMyProfile
     ? myRejectedRequestFor(slot, selectedDate, myRequests)
     : undefined
+  const canManage = isMyProfile && !isPastDate(selectedDate)
   return (
     <div className="rounded-lg border border-foreground/8 text-sm overflow-hidden">
       {/* Slot info row */}
@@ -126,7 +129,7 @@ export function SlotListItem({
             {slot.session_type === "group" ? "Group" : "1-on-1"}
           </span>
         </div>
-        {isMyProfile && mentorAcceptedCount > 0 && (
+        {canManage && mentorAcceptedCount > 0 && (
           <TooltipProvider>
             <Tooltip>
               <TooltipTrigger asChild>
@@ -140,7 +143,7 @@ export function SlotListItem({
             </Tooltip>
           </TooltipProvider>
         )}
-        {isMyProfile && mentorAcceptedCount === 0 && (
+        {canManage && mentorAcceptedCount === 0 && (
           <div className="flex items-center gap-1 shrink-0 ml-2">
             <button
               onClick={() => {
@@ -157,15 +160,11 @@ export function SlotListItem({
               <Pencil className="h-3.5 w-3.5" />
             </button>
             <button
-              onClick={() => {
-                if (slot.repeat_type === "none") {
-                  onDeleteSeries(slot.id)
-                } else {
-                  onTogglePendingDelete(
-                    pendingDeleteId === slot.id ? null : slot.id
-                  )
-                }
-              }}
+              onClick={() =>
+                onTogglePendingDelete(
+                  pendingDeleteId === slot.id ? null : slot.id
+                )
+              }
               className="h-6 w-6 flex items-center justify-center rounded text-destructive hover:bg-destructive/10 transition-colors"
             >
               <Trash2 className="h-3.5 w-3.5" />
@@ -329,7 +328,7 @@ export function SlotListItem({
         ))}
 
       {/* Inline edit-scope choice — only for recurring slots */}
-      {isMyProfile && pendingEditId === slot.id && (
+      {canManage && pendingEditId === slot.id && (
         <div className="flex items-center gap-2 px-3 py-2 border-t border-foreground/8 bg-primary/5">
           <p className="text-xs text-muted-foreground flex-1">Edit:</p>
           <button
@@ -353,22 +352,37 @@ export function SlotListItem({
         </div>
       )}
 
-      {/* Inline delete confirmation — only for recurring slots */}
-      {isMyProfile && pendingDeleteId === slot.id && (
+      {/* Inline delete confirmation — one-time slots get a single confirm
+          (there's no "this date" vs "all dates" distinction to make);
+          recurring slots get the scope choice. */}
+      {canManage && pendingDeleteId === slot.id && (
         <div className="flex items-center gap-2 px-3 py-2 border-t border-foreground/8 bg-destructive/5">
-          <p className="text-xs text-muted-foreground flex-1">Remove:</p>
-          <button
-            onClick={() => onDeleteOccurrence(slot.id, selectedDate)}
-            className="text-xs px-2 py-1 rounded border border-destructive/30 text-destructive hover:bg-destructive/10 transition-colors whitespace-nowrap"
-          >
-            This date
-          </button>
-          <button
-            onClick={() => onDeleteSeries(slot.id)}
-            className="text-xs px-2 py-1 rounded bg-destructive text-destructive-foreground hover:bg-destructive/80 transition-colors whitespace-nowrap"
-          >
-            All dates
-          </button>
+          <p className="text-xs text-muted-foreground flex-1">
+            {slot.repeat_type === "none" ? "Remove this slot?" : "Remove:"}
+          </p>
+          {slot.repeat_type === "none" ? (
+            <button
+              onClick={() => onDeleteSeries(slot.id)}
+              className="text-xs px-2 py-1 rounded bg-destructive text-destructive-foreground hover:bg-destructive/80 transition-colors whitespace-nowrap"
+            >
+              Remove
+            </button>
+          ) : (
+            <>
+              <button
+                onClick={() => onDeleteOccurrence(slot.id, selectedDate)}
+                className="text-xs px-2 py-1 rounded border border-destructive/30 text-destructive hover:bg-destructive/10 transition-colors whitespace-nowrap"
+              >
+                This date
+              </button>
+              <button
+                onClick={() => onDeleteSeries(slot.id)}
+                className="text-xs px-2 py-1 rounded bg-destructive text-destructive-foreground hover:bg-destructive/80 transition-colors whitespace-nowrap"
+              >
+                All dates
+              </button>
+            </>
+          )}
           <button
             onClick={() => onTogglePendingDelete(null)}
             className="h-5 w-5 flex items-center justify-center rounded text-muted-foreground hover:text-foreground transition-colors"

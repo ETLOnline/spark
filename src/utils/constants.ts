@@ -405,10 +405,16 @@ export const POST_MODERATION_FLAG_DEFINITIONS = {
 } as const
 
 /** Max length for a session request's Topic field. */
+// Page size for the mentorship analytics "Total mentees" list (modal + server action/query)
+export const ENGAGED_MENTEES_PAGE_LIMIT = 10
+
 export const SESSION_REQUEST_TOPIC_MAX_LENGTH = 100
 
 /** Max length for a session request's Description field. */
 export const SESSION_REQUEST_DESCRIPTION_MAX_LENGTH = 500
+
+/** Group-session mentees shown in My Engagements before "Show all" is needed. */
+export const PARTICIPANTS_PREVIEW_LIMIT = 10
 
 /** Max length for an advisor's rejection reason on an FYP advisor request. */
 export const ADVISOR_REJECTION_REASON_MAX_LENGTH = 1000
@@ -448,6 +454,9 @@ export const DAYS = [
 
 export const DAY_HEADERS = DAYS.map((d) => d.slice(0, 3))
 
+/** Fallback zone for any user/mentor who hasn't set profile.timezone yet — matches the schema column default. */
+export const DEFAULT_TIMEZONE = "Asia/Karachi"
+
 /** Max size (in bytes) for an advisor request's proposal file. */
 export const ADVISOR_REQUEST_PROPOSAL_MAX_FILE_SIZE = 50 * 1024 * 1024
 
@@ -473,3 +482,7 @@ export const ADVISOR_REQUEST_PROPOSAL_ACCEPT = [
  * this product has remotely this many rows.
  */
 export const EXPORT_ALL_LIMIT = 100_000
+
+// Full global permission slugs used to tell mentors and students apart in the UI
+export const MENTOR_PERMISSION = `mentorship.${permissions.mentorship.addAvailability}`
+export const STUDENT_PERMISSION = `mentorship.${permissions.mentorship.sessionRequest}`

@@ -1,6 +1,7 @@
 import { FileText, Image as ImageIcon, Link2 } from "lucide-react"
 import {
   AdvisorFilter,
+  AdvisorRequestViewStatus,
   PaginatedResult
 } from "@/src/types/Advisors/AdminAdvisors"
 
@@ -23,7 +24,10 @@ export const ADVISOR_ROUTES = {
   /** The overview page with its advisors table filtered. */
   filtered: (filter: AdvisorFilter) => `${BASE}?filter=${filter}`,
   projects: `${BASE}/projects`,
-  project: (spaceId: string) => `${BASE}/projects/${spaceId}`
+  project: (spaceId: string) => `${BASE}/projects/${spaceId}`,
+  /** Advisory requests routed to one advisor, optionally pre-filtered by status. */
+  requests: (advisorId: string, status?: AdvisorRequestViewStatus) =>
+    `${BASE}/requests/${advisorId}${status ? `?status=${status}` : ""}`
 }
 
 /** Text link style for names/titles in the drill-down tables (readable on white). */
@@ -53,7 +57,46 @@ export const ADVISOR_TABLE_COLUMNS = [
   { label: "LinkedIn URL" },
   { label: "Domain" },
   { label: "Active projects", numeric: true },
-  { label: "Completed projects", numeric: true }
+  { label: "Completed projects", numeric: true },
+  { label: "Advisory requests" }
+]
+
+/** Label + badge classes per advisory request status (advisor's point of view). */
+export const ADVISOR_REQUEST_STATUS_META: Record<
+  AdvisorRequestViewStatus,
+  { label: string; badgeClass: string }
+> = {
+  pending: {
+    label: "Pending",
+    badgeClass:
+      "bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300"
+  },
+  accepted: {
+    label: "Accepted",
+    badgeClass:
+      "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300"
+  },
+  rejected: {
+    label: "Rejected",
+    badgeClass: "bg-red-100 text-red-800 dark:bg-red-500/15 dark:text-red-300"
+  },
+  expired: {
+    label: "Expired",
+    badgeClass: "bg-muted text-muted-foreground"
+  }
+}
+
+/** Columns of the advisor requests table (AdvisorRequestsView). */
+export const ADVISOR_REQUEST_COLUMNS = [
+  "Student",
+  "Project title",
+  "Domain",
+  "Status",
+  "Submitted ↓",
+  "Community",
+  "Channel",
+  "Space",
+  "Action"
 ]
 
 /** Columns of the Projects Completed table (CompletedProjectsView). */

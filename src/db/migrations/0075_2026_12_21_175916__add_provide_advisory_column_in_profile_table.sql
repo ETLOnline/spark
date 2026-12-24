@@ -1,0 +1,1 @@
+ALTER TABLE "profile" ADD COLUMN "provide_advisory" boolean DEFAULT false NOT NULL;

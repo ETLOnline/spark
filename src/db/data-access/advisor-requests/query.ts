@@ -149,9 +149,12 @@ export const GetEligibleAdvisorsForDomain = async (
   namespace: string,
   action: string
 ) => {
+  // distinct on: an advisor reachable through several roles, duplicate
+  // user_roles / role_permissions rows or a repeated domain tag must still be
+  // returned once, or they get routed (and notified) multiple times.
   const res = await db.execute(
     sql`
-    select u.*
+    select distinct on (u.unique_id) u.*
     from permissions p
     inner join role_permissions rp
     on rp.permission_id = p.id
@@ -161,6 +164,8 @@ export const GetEligibleAdvisorsForDomain = async (
     on u.unique_id = ur.user_id
     inner join user_tags ut
     on ut.user_id = ur.user_id
+    inner join profile pr
+    on pr.user_id = u.unique_id and pr.provide_advisory = true
     where p.namespace = ${namespace} and p.action = ${action} and ut.tag_id = ${domainTagId}
   `
   )
@@ -176,7 +181,7 @@ export const AddAdvisorsInRequest = async (
     const res = await db
       .update(advisorRequestsTable)
       .set({
-        advisor_ids: advisorIds
+        advisor_ids: [...new Set(advisorIds)]
       })
       .where(eq(advisorRequestsTable.id, requestId))
       .returning()

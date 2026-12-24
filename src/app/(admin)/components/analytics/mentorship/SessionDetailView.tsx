@@ -66,6 +66,47 @@ function FeedbackCard({
   )
 }
 
+/** Group session: every mentee's feedback to the mentor, in one card. */
+function MenteesFeedbackCard({
+  items
+}: {
+  items: SessionDetail["feedback"]["menteesToMentor"]
+}) {
+  return (
+    <Card>
+      <CardHeader className="p-4 sm:p-5 pb-0">
+        <CardTitle className="text-sm">Mentees → Mentor</CardTitle>
+      </CardHeader>
+      <CardContent className="p-4 sm:p-5 pt-3">
+        <ul className="divide-y">
+          {items.map(({ mentee, entry }) => (
+            <li key={mentee.id} className="py-3 first:pt-0 last:pb-0">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-sm font-semibold">{mentee.name}</span>
+                {entry && (
+                  <span className="inline-flex items-center gap-1 text-sm font-semibold">
+                    {entry.rating}
+                    <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" />
+                  </span>
+                )}
+              </div>
+              {entry ? (
+                <p className="text-sm text-muted-foreground mt-1">
+                  {entry.comment || "No comment left."}
+                </p>
+              ) : (
+                <p className="text-sm italic text-muted-foreground mt-1">
+                  Feedback not submitted
+                </p>
+              )}
+            </li>
+          ))}
+        </ul>
+      </CardContent>
+    </Card>
+  )
+}
+
 interface SessionDetailViewProps {
   sessionId: number
 }
@@ -75,6 +116,8 @@ export default function SessionDetailView({
 }: SessionDetailViewProps) {
   const [session, setSession] = useState<SessionDetail | null>(null)
   const [loading, , , fetchSession] = useServerAction(GetSessionDetailsAction)
+  // A group session is shown once, with all of its mentees
+  const isGroup = session?.sessionType === "group"
 
   useEffect(() => {
     fetchSession(sessionId).then((res) => {
@@ -220,33 +263,66 @@ export default function SessionDetailView({
               </CardContent>
             </Card>
 
-            <Card>
-              <CardHeader className="p-4 sm:p-5 pb-0">
-                <CardDescription className="text-xs uppercase tracking-wide">
-                  Mentee
-                </CardDescription>
-                <CardTitle className="text-base">
-                  {session.mentee.name}
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="p-4 sm:p-5 pt-3 text-sm">
-                <p className="text-muted-foreground">{session.mentee.email}</p>
-              </CardContent>
-            </Card>
+            {isGroup ? (
+              <Card>
+                <CardHeader className="p-4 sm:p-5 pb-0">
+                  <CardDescription className="text-xs uppercase tracking-wide">
+                    Mentees ({session.mentees.length})
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="p-4 sm:p-5 pt-3 text-sm">
+                  <ul className="divide-y">
+                    {session.mentees.map((mentee) => (
+                      <li key={mentee.id} className="py-2 first:pt-0 last:pb-0">
+                        <p className="font-semibold">{mentee.name}</p>
+                        <p className="text-muted-foreground">{mentee.email}</p>
+                      </li>
+                    ))}
+                  </ul>
+                </CardContent>
+              </Card>
+            ) : (
+              <Card>
+                <CardHeader className="p-4 sm:p-5 pb-0">
+                  <CardDescription className="text-xs uppercase tracking-wide">
+                    Mentee
+                  </CardDescription>
+                  <CardTitle className="text-base">
+                    {session.mentee.name}
+                  </CardTitle>
+                </CardHeader>
+                <CardContent className="p-4 sm:p-5 pt-3 text-sm">
+                  <p className="text-muted-foreground">
+                    {session.mentee.email}
+                  </p>
+                </CardContent>
+              </Card>
+            )}
           </div>
 
           <div>
             <h2 className="text-sm font-semibold mb-2">Feedback</h2>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
-              <FeedbackCard
-                title="Mentor → Mentee"
-                entry={session.feedback.mentorToMentee}
-              />
-              <FeedbackCard
-                title="Mentee → Mentor"
-                entry={session.feedback.menteeToMentor}
-              />
-            </div>
+            {isGroup ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
+                {/* The mentor gives one feedback for the whole group */}
+                <FeedbackCard
+                  title="Mentor → Mentees"
+                  entry={session.feedback.mentorToMentee}
+                />
+                <MenteesFeedbackCard items={session.feedback.menteesToMentor} />
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
+                <FeedbackCard
+                  title="Mentor → Mentee"
+                  entry={session.feedback.mentorToMentee}
+                />
+                <FeedbackCard
+                  title="Mentee → Mentor"
+                  entry={session.feedback.menteeToMentor}
+                />
+              </div>
+            )}
           </div>
         </>
       )}
