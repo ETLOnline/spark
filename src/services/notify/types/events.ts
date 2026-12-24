@@ -23,6 +23,7 @@ export enum NotificationEvent {
   NEW_SESSION_REQUEST = "new_session_request",
   SESSION_REQUEST_ACCEPTED = "session_request_accepted",
   SESSION_REQUEST_REJECTED = "session_request_rejected",
+  SESSION_REMINDER = "session_reminder",
   IDENTITY_VERIFICATION_OTP = "identity_verification_otp",
   IDENTITY_VERIFIED = "identity_verified",
   MILESTONE_COMPLETED_PENDING_VERIFICATION = "milestone_completed_pending_verification",

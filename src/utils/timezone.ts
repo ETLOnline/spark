@@ -20,6 +20,15 @@ export function toUtcStorage(
   )
 }
 
+/** Format of every stored UTC datetime string (start_at/end_at, slot
+ * start_time/end_time), e.g. "2026-12-10 14:00:00.000000+00". */
+export const UTC_STORAGE_FORMAT = "YYYY-MM-DD HH:mm:ss.SSSSSS+00"
+
+/** Stored UTC datetime string -> UTC moment. */
+export function parseUtcStorage(utcValue: string) {
+  return moment.utc(utcValue, UTC_STORAGE_FORMAT)
+}
+
 /** Stored UTC datetime string -> local date/time pieces in `timezone` —
  * always pass the relevant profile's own timezone explicitly; the browser-
  * guess default is only a last-resort fallback. */
@@ -27,9 +36,7 @@ export function splitUtcToLocal(
   utcValue: string,
   timezone: string = moment.tz.guess()
 ): { date: string; time: string } {
-  const local = moment
-    .utc(utcValue, "YYYY-MM-DD HH:mm:ss.SSSSSS+00")
-    .tz(timezone)
+  const local = parseUtcStorage(utcValue).tz(timezone)
   return { date: local.format("YYYY-MM-DD"), time: local.format("HH:mm") }
 }
 

@@ -328,6 +328,9 @@ export const sessionRequestsTable = pgTable("session_requests", {
     .$type<Record<string, string>>()
     .default({}),
   is_space_archived: boolean("is_space_archived").default(false),
+  // Set to true once the session-reminder cron has queued the reminder email
+  // (sent ~15 minutes before the session starts), so it is never sent twice.
+  reminder_sent: boolean("reminder_sent").notNull().default(false),
   ...timestamps
 })
 
