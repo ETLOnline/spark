@@ -36,8 +36,14 @@ import {
   BookOpenText,
   FlameKindling,
   ListX,
-  Search
+  Search,
+  Handshake
 } from "lucide-react"
+import { useAuth } from "@clerk/nextjs"
+import { useAtomValue } from "jotai"
+import { userStore } from "@/src/store/user/userStore"
+import { usePermissionChecker } from "@/src/hooks/usePermissionChecker"
+import { MENTOR_PERMISSION, STUDENT_PERMISSION } from "@/src/utils/constants"
 import { useTheme } from "next-themes"
 
 import { Button } from "@/src/components/ui/button"
@@ -434,6 +440,19 @@ export default function HomePage() {
     useServerAction(GetFeaturedCommunitiesAction)
   const [getFeatureFlagLoading, , , GetFeatureFlag] =
     useServerAction(getFeatureFlagAction)
+
+  // Mentorship CTA visibility: logged-out visitors (and anyone while the user
+  // is still loading) see both CTAs; logged-in users see them by permission.
+  const { isSignedIn } = useAuth()
+  const isUserLoading = Boolean(useAtomValue(userStore.LoadingUser))
+  const { canAccess } = usePermissionChecker("global")
+  const showAllMentorshipCtas = !isSignedIn || isUserLoading
+  const isMentor = canAccess(MENTOR_PERMISSION)
+  const isStudent = canAccess(STUDENT_PERMISSION)
+  // Mentors get the mentor CTA; everyone else gets Find a Mentor.
+  // Users who are both mentor and student get both.
+  const showMentorCta = showAllMentorshipCtas || isMentor
+  const showFindMentorCta = showAllMentorshipCtas || !isMentor || isStudent
 
   useEffect(() => {
     const fetchData = async () => {
@@ -869,74 +888,151 @@ export default function HomePage() {
             </div>
           </section>
         ) : null}
-        {/* Find a Mentor Section */}
-        <section id="mentors">
-          <div className="bg-gradient-to-br from-primary/30 via-primary/10 to-secondary/20 border-y-2 border-primary/30 shadow-inner dark:from-background dark:via-background dark:to-primary/5 dark:border-none dark:shadow-none">
-            <div className="container mx-auto px-4 py-24">
-              {/* Animated Badge */}
-              <motion.div
-                className="flex justify-center pb-8"
-                initial={{ opacity: 0, y: -20 }}
-                whileInView={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.6 }}
-                viewport={{ once: true }}
-              >
-                <Badge className="mb-4 bg-secondary/10 text-secondary-foreground border-primary/20">
-                  <Search className="w-4 h-4 mr-2" />
-                  Find Your Mentor
-                </Badge>
-              </motion.div>
-              <div className="max-w-3xl mx-auto text-center">
-                {/* Animated Heading */}
-                <motion.h1
-                  className="text-5xl md:text-6xl font-bold text-foreground mb-6 text-balance"
-                  initial={{ opacity: 0, y: 30 }}
-                  whileInView={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0.8, delay: 0.2 }}
-                  viewport={{ once: true }}
-                >
-                  <div className="text-5xl md:text-6xl font-bold mb-8 text-foreground">
-                    Find a Mentor Who
-                    <span className="bg-gradient-to-r from-violet-500 via-indigo-400 to-cyan-400 bg-clip-text text-transparent">
-                      {" "}
-                      Inspires You
-                    </span>
+        {/* Mentorship Section: mentor CTA first, Find a Mentor last */}
+        {(showMentorCta || showFindMentorCta) && (
+          <section id="mentors">
+            <div className="bg-gradient-to-br from-primary/30 via-primary/10 to-secondary/20 border-y-2 border-primary/30 shadow-inner dark:from-background dark:via-background dark:to-primary/5 dark:border-none dark:shadow-none">
+              <div className="container mx-auto px-4 py-24">
+                {showMentorCta && (
+                  <div className={showFindMentorCta ? "pb-24" : undefined}>
+                    <motion.div
+                      className="flex justify-center pb-8"
+                      initial={{ opacity: 0, y: -20 }}
+                      whileInView={{ opacity: 1, y: 0 }}
+                      transition={{ duration: 0.6 }}
+                      viewport={{ once: true }}
+                    >
+                      <Badge className="mb-4 bg-secondary/10 text-secondary-foreground border-primary/20">
+                        <Handshake className="w-4 h-4 mr-2" />
+                        For Mentors
+                      </Badge>
+                    </motion.div>
+                    <div className="max-w-3xl mx-auto text-center">
+                      <motion.h1
+                        className="text-5xl md:text-6xl font-bold text-foreground mb-6 text-balance"
+                        initial={{ opacity: 0, y: 30 }}
+                        whileInView={{ opacity: 1, y: 0 }}
+                        transition={{ duration: 0.8, delay: 0.2 }}
+                        viewport={{ once: true }}
+                      >
+                        <div className="text-5xl md:text-6xl font-bold mb-8 text-foreground">
+                          Your Mentees
+                          <span className="bg-gradient-to-r from-violet-500 via-indigo-400 to-cyan-400 bg-clip-text text-transparent">
+                            {" "}
+                            Are Waiting
+                          </span>
+                        </div>
+                      </motion.h1>
+
+                      <motion.p
+                        className="text-xl text-muted-foreground mb-8 text-balance"
+                        initial={{ opacity: 0, y: 30 }}
+                        whileInView={{ opacity: 1, y: 0 }}
+                        transition={{ duration: 0.8, delay: 0.4 }}
+                        viewport={{ once: true }}
+                      >
+                        Manage your availability, respond to session requests
+                        and guide the students who are invested in your
+                        expertise.
+                      </motion.p>
+
+                      <motion.div
+                        className="flex flex-col sm:flex-row gap-4 justify-center"
+                        initial={{ opacity: 0, scale: 0.9 }}
+                        whileInView={{ opacity: 1, scale: 1 }}
+                        transition={{ duration: 0.6, delay: 0.6 }}
+                        viewport={{ once: true }}
+                      >
+                        <Link href="/profile/availability">
+                          <Button className="bg-primary hover:bg-primary/90 px-8 py-6 text-lg shadow-lg hover:scale-105 transition-transform duration-300">
+                            View Your Calendar
+                            <Calendar className="ml-3 w-6 h-6" />
+                          </Button>
+                        </Link>
+                        <Link href="/profile/engagements">
+                          <Button
+                            variant="outline"
+                            className="px-8 py-6 text-lg shadow-lg hover:scale-105 transition-transform duration-300"
+                          >
+                            View Your Mentorship Sessions
+                            <ArrowRight className="ml-3 w-6 h-6" />
+                          </Button>
+                        </Link>
+                      </motion.div>
+                    </div>
                   </div>
-                </motion.h1>
+                )}
 
-                {/* Animated Paragraph */}
-                <motion.p
-                  className="text-xl text-muted-foreground mb-8 text-balance"
-                  initial={{ opacity: 0, y: 30 }}
-                  whileInView={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0.8, delay: 0.4 }}
-                  viewport={{ once: true }}
-                >
-                  Discover experienced mentors who can help you build technical
-                  skills, navigate your career, prepare for interviews, review
-                  projects, and achieve your professional goals. Start learning
-                  from industry experts who are invested in your success.
-                </motion.p>
+                {showFindMentorCta && (
+                  <>
+                    {/* Animated Badge */}
+                    <motion.div
+                      className="flex justify-center pb-8"
+                      initial={{ opacity: 0, y: -20 }}
+                      whileInView={{ opacity: 1, y: 0 }}
+                      transition={{ duration: 0.6 }}
+                      viewport={{ once: true }}
+                    >
+                      <Badge className="mb-4 bg-secondary/10 text-secondary-foreground border-primary/20">
+                        <Search className="w-4 h-4 mr-2" />
+                        Find Your Mentor
+                      </Badge>
+                    </motion.div>
+                    <div className="max-w-3xl mx-auto text-center">
+                      {/* Animated Heading */}
+                      <motion.h1
+                        className="text-5xl md:text-6xl font-bold text-foreground mb-6 text-balance"
+                        initial={{ opacity: 0, y: 30 }}
+                        whileInView={{ opacity: 1, y: 0 }}
+                        transition={{ duration: 0.8, delay: 0.2 }}
+                        viewport={{ once: true }}
+                      >
+                        <div className="text-5xl md:text-6xl font-bold mb-8 text-foreground">
+                          Find a Mentor Who
+                          <span className="bg-gradient-to-r from-violet-500 via-indigo-400 to-cyan-400 bg-clip-text text-transparent">
+                            {" "}
+                            Inspires You
+                          </span>
+                        </div>
+                      </motion.h1>
 
-                {/* Animated Button */}
-                <motion.div
-                  className="flex flex-col sm:flex-row gap-4 justify-center"
-                  initial={{ opacity: 0, scale: 0.9 }}
-                  whileInView={{ opacity: 1, scale: 1 }}
-                  transition={{ duration: 0.6, delay: 0.6 }}
-                  viewport={{ once: true }}
-                >
-                  <Link href="/mentors">
-                    <Button className="bg-primary  hover:bg-primary/90 px-8 py-6 text-lg shadow-lg hover:scale-105 transition-transform duration-300">
-                      Find a Mentor
-                      <ArrowRight className="ml-3 w-6 h-6" />
-                    </Button>
-                  </Link>
-                </motion.div>
+                      {/* Animated Paragraph */}
+                      <motion.p
+                        className="text-xl text-muted-foreground mb-8 text-balance"
+                        initial={{ opacity: 0, y: 30 }}
+                        whileInView={{ opacity: 1, y: 0 }}
+                        transition={{ duration: 0.8, delay: 0.4 }}
+                        viewport={{ once: true }}
+                      >
+                        Discover experienced mentors who can help you build
+                        technical skills, navigate your career, prepare for
+                        interviews, review projects, and achieve your
+                        professional goals. Start learning from industry experts
+                        who are invested in your success.
+                      </motion.p>
+
+                      {/* Animated Button */}
+                      <motion.div
+                        className="flex flex-col sm:flex-row gap-4 justify-center"
+                        initial={{ opacity: 0, scale: 0.9 }}
+                        whileInView={{ opacity: 1, scale: 1 }}
+                        transition={{ duration: 0.6, delay: 0.6 }}
+                        viewport={{ once: true }}
+                      >
+                        <Link href="/mentors">
+                          <Button className="bg-primary  hover:bg-primary/90 px-8 py-6 text-lg shadow-lg hover:scale-105 transition-transform duration-300">
+                            Find a Mentor
+                            <ArrowRight className="ml-3 w-6 h-6" />
+                          </Button>
+                        </Link>
+                      </motion.div>
+                    </div>
+                  </>
+                )}
               </div>
             </div>
-          </div>
-        </section>
+          </section>
+        )}
 
         {/* Featured Mentors Section */}
 

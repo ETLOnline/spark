@@ -39,6 +39,14 @@ export interface FeedbackItem {
   createdAt: string
 }
 
+export interface EngagementParticipant {
+  id: string // users.unique_id — used for the /profile/[id] link
+  name: string
+  email?: string
+  initials: string
+  avatarUrl?: string
+}
+
 export interface Engagement {
   id: number
   topic: string
@@ -49,7 +57,9 @@ export interface Engagement {
   sessionType: "1:1" | "group"
   status: EngagementStatus
   counterpart: {
+    id: string // users.unique_id — used for the /profile/[id] link
     name: string
+    email?: string
     role: string
     initials: string
     avatarUrl?: string
@@ -65,4 +75,6 @@ export interface Engagement {
   // Group sessions (mentor view only): collapsed from N session_request rows
   attendeeCount?: number
   groupSessionRequestIds?: number[]
+  // Group sessions (mentor view only): every mentee booked into the slot
+  attendees?: EngagementParticipant[]
 }

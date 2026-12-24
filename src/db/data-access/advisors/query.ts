@@ -8,11 +8,14 @@ import {
   notInArray,
   or,
   sql,
+  SQL,
   SQLWrapper
 } from "drizzle-orm"
 import { db } from "../.."
 import {
   advisorRequestsTable,
+  channelsTable,
+  communitiesTable,
   fypMilestonesTable,
   permissionsTable,
   profileTable,
@@ -20,6 +23,7 @@ import {
   rolePermissionsTable,
   rolesTable,
   spacesTable,
+  tagsTable,
   userRolesTable,
   usersTable
 } from "../../schema"
@@ -29,7 +33,11 @@ import {
 } from "../reporting/advisors/query"
 import { AdvisorRequestStatus } from "@/src/types/AdvisorRequest/AdvisorRequest"
 import { MilestoneStatus } from "@/src/types/Milestone/Milestone"
-import { AdvisorFilter } from "@/src/types/Advisors/AdminAdvisors"
+import {
+  AdvisorFilter,
+  AdvisorRequestCounts,
+  AdvisorRequestViewStatus
+} from "@/src/types/Advisors/AdminAdvisors"
 import { PaginationType } from "@/src/components/common/types/pagination.type"
 
 // Admin drill-down queries behind the advisor KPI cards. Data comes through
@@ -171,6 +179,171 @@ const activeAdvisorIds = () =>
       )
     )
 
+// ─── Advisory requests routed to an advisor ──────────────────────────────────
+
+/**
+ * A request is visible to advisor X when it was routed to X (advisor_ids
+ * contains X, as in GetAdvisorRequestsForAdvisor) and no other advisor has
+ * accepted it. `advisorId` may be a bound value or a column expression.
+ */
+const routedToAdvisorSql = (advisorId: SQL) =>
+  sql`(${advisorRequestsTable.advisor_ids} @> jsonb_build_array((${advisorId})::text)
+    and (${advisorRequestsTable.accepted_by} is null or ${advisorRequestsTable.accepted_by} = (${advisorId})::text))`
+
+/**
+ * The request's status for advisor X, derived live from the request's own
+ * fields (the stored `status` lags until the expiry cron runs). Same order as
+ * getAdvisorViewerStatus in server-actions/AdvisorRequest/AdvisorRequest.ts,
+ * minus "already assigned" (those rows are excluded by routedToAdvisorSql).
+ */
+const advisorRequestStatusSql = (
+  advisorId: SQL
+) => sql<AdvisorRequestViewStatus>`case
+    when ${advisorRequestsTable.accepted_by} = (${advisorId})::text then 'accepted'
+    when coalesce(${advisorRequestsTable.rejected_by}, '[]'::jsonb) @> jsonb_build_array(jsonb_build_object('advisor_id', (${advisorId})::text)) then 'rejected'
+    when (${advisorRequestsTable.expiry_date})::timestamptz < now() then 'expired'
+    else 'pending'
+  end`
+
+const emptyRequestCounts = (): AdvisorRequestCounts => ({
+  total: 0,
+  pending: 0,
+  accepted: 0,
+  rejected: 0,
+  expired: 0
+})
+
+/** Per-status counts of the requests routed to each of the given advisors (one page of them). */
+export const GetAdvisorRequestCounts = async (advisorIds: string[]) => {
+  const counts = new Map<string, AdvisorRequestCounts>()
+  if (advisorIds.length === 0) return counts
+
+  const advisorId = sql`a.id`
+  const status = advisorRequestStatusSql(advisorId)
+  const rows = await db.execute<{
+    advisor_id: string
+    total: number | string
+    pending: number | string
+    accepted: number | string
+    rejected: number | string
+    expired: number | string
+  }>(sql`
+    select
+      a.id as advisor_id,
+      count(*) as total,
+      count(*) filter (where ${status} = 'pending') as pending,
+      count(*) filter (where ${status} = 'accepted') as accepted,
+      count(*) filter (where ${status} = 'rejected') as rejected,
+      count(*) filter (where ${status} = 'expired') as expired
+    from ${advisorRequestsTable}
+    -- distinct: legacy rows may list the same advisor more than once
+    cross join lateral (
+      select distinct x
+      from jsonb_array_elements_text(coalesce(${advisorRequestsTable.advisor_ids}, '[]'::jsonb)) as x
+    ) as a(id)
+    where a.id in ${advisorIds}
+      and ${routedToAdvisorSql(advisorId)}
+    group by a.id
+  `)
+
+  for (const r of rows) {
+    counts.set(r.advisor_id, {
+      total: Number(r.total),
+      pending: Number(r.pending),
+      accepted: Number(r.accepted),
+      rejected: Number(r.rejected),
+      expired: Number(r.expired)
+    })
+  }
+  return counts
+}
+
+export interface AdminAdvisorRequestsFilters {
+  advisorId: string
+  status?: AdvisorRequestViewStatus
+  page: number
+  limit: number
+}
+
+/** Requests routed to one advisor, newest first, optionally filtered by that advisor's status. */
+export async function GetAdminAdvisorRequests({
+  advisorId,
+  status,
+  page,
+  limit
+}: AdminAdvisorRequestsFilters) {
+  try {
+    const offset = page && limit ? (page - 1) * limit : 0
+    const id = sql`${advisorId}`
+    const advisorStatus = advisorRequestStatusSql(id)
+
+    const rows = await db
+      .select({
+        id: advisorRequestsTable.id,
+        fypTitle: advisorRequestsTable.fyp_title,
+        createdAt: advisorRequestsTable.created_at,
+        status: advisorStatus,
+        studentFirstName: usersTable.first_name,
+        studentLastName: usersTable.last_name,
+        studentEmail: usersTable.email,
+        domain: tagsTable.name,
+        spaceName: spacesTable.space_name,
+        spaceSlug: spacesTable.space_slug,
+        channelName: channelsTable.channel_name,
+        channelSlug: channelsTable.channel_slug,
+        communityName: communitiesTable.title,
+        totalCount: sql<number | string>`count(*) over()`
+      })
+      .from(advisorRequestsTable)
+      .leftJoin(
+        usersTable,
+        eq(usersTable.unique_id, advisorRequestsTable.requested_by)
+      )
+      .leftJoin(tagsTable, eq(tagsTable.id, advisorRequestsTable.domain_tag_id))
+      .leftJoin(spacesTable, eq(spacesTable.id, advisorRequestsTable.space_id))
+      .leftJoin(channelsTable, eq(channelsTable.id, spacesTable.channel_id))
+      .leftJoin(
+        communitiesTable,
+        eq(communitiesTable.id, channelsTable.community_id)
+      )
+      .where(
+        and(
+          routedToAdvisorSql(id),
+          status ? sql`${advisorStatus} = ${status}` : undefined
+        )
+      )
+      .orderBy(
+        sql`(${advisorRequestsTable.created_at})::timestamptz desc nulls last`,
+        asc(advisorRequestsTable.id)
+      )
+      .limit(limit)
+      .offset(offset)
+
+    return {
+      requests: rows,
+      pagination: toPagination(
+        Number(rows[0]?.totalCount ?? 0),
+        page || 1,
+        limit
+      )
+    }
+  } catch (e: any) {
+    throw new Error(e.message)
+  }
+}
+
+/** An advisor's name/email, for the requests page header and breadcrumb. */
+export async function GetAdminAdvisorName(advisorId: string) {
+  try {
+    return await db.query.usersTable.findFirst({
+      where: eq(usersTable.unique_id, advisorId),
+      columns: { first_name: true, last_name: true, email: true }
+    })
+  } catch (e: any) {
+    throw new Error(e.message)
+  }
+}
+
 // ─── Advisors list ───────────────────────────────────────────────────────────
 
 export interface AdminAdvisorsListFilters {
@@ -291,9 +464,11 @@ export async function GetAdminAdvisorsList({
       }
     })
 
-    const [totalCount, projectCounts] = await Promise.all([
+    const advisorIds = advisors.map((a) => a.unique_id)
+    const [totalCount, projectCounts, requestCounts] = await Promise.all([
       db.$count(usersTable, where),
-      GetAdvisorProjectCounts(advisors.map((a) => a.unique_id))
+      GetAdvisorProjectCounts(advisorIds),
+      GetAdvisorRequestCounts(advisorIds)
     ])
 
     return {
@@ -305,7 +480,8 @@ export async function GetAdminAdvisorsList({
         linkedinUrl: a.profile?.linkedin_url?.trim() || null,
         domains: domainNames(a.userTags),
         activeProjects: projectCounts.get(a.unique_id)?.active ?? 0,
-        completedProjects: projectCounts.get(a.unique_id)?.completed ?? 0
+        completedProjects: projectCounts.get(a.unique_id)?.completed ?? 0,
+        requestCounts: requestCounts.get(a.unique_id) ?? emptyRequestCounts()
       })),
       pagination: toPagination(Number(totalCount), page || 1, limit)
     }

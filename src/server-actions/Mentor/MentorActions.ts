@@ -19,7 +19,7 @@ import {
   GetEngagementsForUser,
   GetFeedbackForSession,
   GetFeedbackSubmittersForSessions,
-  GetMentorAvailability,
+  GetMentorAvailabilitySlots,
   GetMentors,
   GetMentorsList,
   GetPendingSessionRequestsForMentor,
@@ -30,23 +30,32 @@ import {
   GetSessionRequestsForMenteeAndMentor,
   GetSessionRequestsForMentorByStatus,
   GetSessionsList,
+  GetEngagedMenteesList,
   GetSharedSpacesForSessions,
   HasAcceptedOverlap,
   HasPendingSessionRequest,
   RecalculateMentorActiveStatus,
-  ReplaceMentorAvailability,
+  ReplaceMentorAvailabilitySlots,
   ResubmitSessionRequest,
   SubmitMentorshipFeedback,
   SuggestSlots,
   UpdateSessionRequestStatus,
   type GetMentorFilters,
-  type MentorAvailabilitySlotInput
+  type MentorAvailabilitySlotPayload
 } from "@/src/db/data-access/mentor/query"
+import {
+  splitUtcToLocal,
+  toUtcStorage,
+  toViewerZoneRequest
+} from "@/src/utils/timezone"
+import { SearchUserProfile } from "@/src/db/data-access/profile/query"
 import type {
   AvailabilitySlotItem,
+  EngagedMenteeItem,
   MentorAvailabilityGroup,
   MentorListFilters,
   MentorListItem,
+  RawSessionListRow,
   SessionDetail,
   SessionListFilters,
   SessionListItem
@@ -71,6 +80,8 @@ import { updateUserProfile } from "@/src/db/data-access/profile/query"
 import { GetUserRewardBalance } from "@/src/db/data-access/reward/query"
 import { AddRecommendationAction } from "@/src/server-actions/Recommendation/recommendation"
 import {
+  ENGAGED_MENTEES_PAGE_LIMIT,
+  DEFAULT_TIMEZONE,
   EXPORT_ALL_LIMIT,
   MENTORSHIP_RP_THRESHOLD_ENABLED,
   REPUTATION_POINTS_REWARD_ID,
@@ -84,6 +95,7 @@ import {
   expandOccurrences,
   MIN_DURATION_MINS,
   nextOccurrenceDate,
+  toEndMins,
   toMins
 } from "@/src/utils/time"
 import { SendSystemNotification } from "@/src/services/system-notification/SystemNotification.utils"
@@ -146,28 +158,30 @@ export const SaveMentorSetupAction = CreateServerAction(
   }
 )
 
-/** Fetch all availability slots for a mentor. */
-export const GetMentorAvailabilityAction = CreateServerAction(
-  true,
-  async (mentorId: string) => {
-    try {
-      const slots = await GetMentorAvailability(mentorId)
-      return { success: true, data: slots }
-    } catch (error) {
-      console.error("GetMentorAvailabilityAction error:", error)
-      return { error: "Failed to fetch availability" }
-    }
-  }
-)
-
 export const GetMentorSuggestableSlotsAction = CreateServerAction(
   true,
   async (payload: { mentorId: string; afterDate: string }) => {
     try {
-      const [slots, acceptedBookings] = await Promise.all([
-        GetMentorAvailability(payload.mentorId),
+      const [rawSlots, acceptedBookings] = await Promise.all([
+        GetMentorAvailabilitySlots(payload.mentorId),
         GetAcceptedSessionRequestsForMentor(payload.mentorId)
       ])
+
+      // mentor_availability_slots — start_time/end_time are UTC; converted
+      // here to the zone this row was itself saved under, then handled by
+      // the exact same date-expansion logic as before (unchanged below).
+      const slots = rawSlots.map((s) => {
+        const tz = s.timezone || DEFAULT_TIMEZONE
+        return {
+          id: s.id,
+          date: s.repeat_start_date,
+          start_time: splitUtcToLocal(s.start_time, tz).time,
+          end_time: splitUtcToLocal(s.end_time, tz).time,
+          session_type: s.session_type,
+          repeat_type: s.repeat_type,
+          repeat_end_date: s.repeat_end_date
+        }
+      })
 
       const after = moment(payload.afterDate, "YYYY-MM-DD")
       const occurrences: SlotOccurrence[] = []
@@ -176,8 +190,8 @@ export const GetMentorSuggestableSlotsAction = CreateServerAction(
         acceptedBookings.some(
           (r) =>
             r.session_date === dateStr &&
-            toMins(r.start_time) < toMins(slotEnd) &&
-            toMins(slotStart) < toMins(r.end_time)
+            toMins(r.start_time) < toEndMins(slotEnd, slotStart) &&
+            toMins(slotStart) < toEndMins(r.end_time, r.start_time)
         )
 
       for (const slot of slots) {
@@ -237,28 +251,85 @@ export const GetMentorSuggestableSlotsAction = CreateServerAction(
   }
 )
 
-/** Replace all slots for a mentor atomically (delete + reinsert in one transaction). */
-export const UpdateAvailabilityAction = CreateServerAction(
+// ── mentor_availability_slots — UTC-correct replacement, see schema.ts ─────────
+
+/** Fetch all availability slots for a mentor from the new, UTC-correct table.
+ * Rows are raw UTC — callers convert to the viewer's own zone for display. */
+export const GetMentorAvailabilitySlotsAction = CreateServerAction(
+  true,
+  async (mentorId: string) => {
+    try {
+      const slots = await GetMentorAvailabilitySlots(mentorId)
+      return { success: true, data: slots }
+    } catch (error) {
+      console.error("GetMentorAvailabilitySlotsAction error:", error)
+      return { error: "Failed to fetch availability" }
+    }
+  }
+)
+
+interface LocalAvailabilitySlotInput {
+  date: string
+  start_time: string
+  end_time: string
+  session_type: string
+  repeat_type: string
+  repeat_end_date?: string | null
+  /** The zone this slot's start_time/end_time are already expressed in —
+   * present for an existing slot being resent unedited (see serializeSlots
+   * in MentorCalendar.tsx). When set, THIS zone converts the slot, not the
+   * mentor's current profile.timezone: an unedited slot's wall-clock time
+   * must keep meaning what it meant when it was saved, even if the mentor's
+   * own zone has since changed. Absent for a genuinely new/edited slot,
+   * which is meant to be interpreted in the mentor's current zone. */
+  timezone?: string
+}
+
+/** Replace all slots for a mentor, converting each from its own local
+ * wall-clock input to UTC — using the slot's own snapshotted timezone when
+ * resending an unedited slot, or the mentor's current profile.timezone
+ * (looked up here, not sent by the client) for a genuinely new/edited one. */
+export const UpdateAvailabilitySlotsAction = CreateServerAction(
   true,
   async (payload: {
     mentorId: string
-    slots: MentorAvailabilitySlotInput[]
+    slots: LocalAvailabilitySlotInput[]
   }) => {
     try {
       const { mentorId, slots } = payload
 
-      // Auth guard — only the mentor themselves can update their slots
       const authUser = await AuthUserAction()
       if (!authUser || authUser.unique_id !== mentorId) {
         return { error: "Unauthorised" }
       }
 
-      await ReplaceMentorAvailability(mentorId, slots)
+      const profile = await SearchUserProfile(mentorId)
+      const currentTimezone = profile?.timezone || DEFAULT_TIMEZONE
+
+      const utcSlots: MentorAvailabilitySlotPayload[] = slots.map((slot) => {
+        const timezone = slot.timezone || currentTimezone
+        const start = toUtcStorage(slot.date, slot.start_time, timezone)
+        const end = toUtcStorage(slot.date, slot.end_time, timezone)
+        return {
+          start_time: start,
+          end_time: end,
+          session_type: slot.session_type,
+          repeat_type: slot.repeat_type,
+          // Calendar-date boundaries — carried through as-is, not derived
+          // from the UTC-converted datetime, since slicing a UTC string can
+          // land on the day before/after the local date the mentor picked.
+          repeat_start_date: slot.date,
+          repeat_end_date: slot.repeat_end_date ?? null,
+          timezone
+        }
+      })
+
+      await ReplaceMentorAvailabilitySlots(mentorId, utcSlots)
       await RecalculateMentorActiveStatus(mentorId)
 
       return { success: true }
     } catch (error) {
-      console.error("UpdateAvailabilityAction error:", error)
+      console.error("UpdateAvailabilitySlotsAction error:", error)
       return { error: "Failed to update availability" }
     }
   }
@@ -377,11 +448,35 @@ export const CreateSessionRequestAction = CreateServerAction(
         }
       }
 
-      const requestedStartDateTime = moment(
-        `${payload.sessionDate} ${payload.startTime}`,
-        "YYYY-MM-DD HH:mm"
+      // payload.sessionDate/startTime/endTime arrive in the REQUESTING
+      // MENTEE'S own zone (MentorCalendar.tsx builds them from viewer-zone-
+      // converted slot display). Normalized here to the MENTOR's own zone
+      // before any validation or storage — every session_requests row for a
+      // given mentor must share one consistent zone, since different
+      // mentees (potentially in different zones) get compared against each
+      // other (group-session grouping) and the mentor needs to see their
+      // own sessions in their own zone.
+      const menteeTimezone = authUser.profile?.timezone || DEFAULT_TIMEZONE
+      const mentorProfile = await SearchUserProfile(payload.mentorId)
+      const mentorTimezone = mentorProfile?.timezone || DEFAULT_TIMEZONE
+
+      const startUtc = toUtcStorage(
+        payload.sessionDate,
+        payload.startTime,
+        menteeTimezone
       )
-      if (requestedStartDateTime.isBefore(moment())) {
+      const endUtc = toUtcStorage(
+        payload.sessionDate,
+        payload.endTime,
+        menteeTimezone
+      )
+      const mentorStart = splitUtcToLocal(startUtc, mentorTimezone)
+      const mentorEnd = splitUtcToLocal(endUtc, mentorTimezone)
+      const sessionDate = mentorStart.date
+      const startTime = mentorStart.time
+      const endTime = mentorEnd.time
+
+      if (moment.utc(startUtc).isBefore(moment.utc())) {
         return { error: "Cannot request a session in the past" }
       }
 
@@ -401,18 +496,27 @@ export const CreateSessionRequestAction = CreateServerAction(
         }
       }
 
-      const slots = await GetMentorAvailability(payload.mentorId)
-      const slot = slots.find((s) => s.id === payload.availabilitySlotId)
-      if (!slot || !slot.is_active) {
+      // mentor_availability_slots — same table MentorCalendar.tsx sources its
+      // slot ids from. start_time/end_time come back as UTC; converted here
+      // to the mentor's own zone, same frame as sessionDate/startTime/endTime
+      // above, so the comparison below is apples-to-apples.
+      const rawSlots = await GetMentorAvailabilitySlots(payload.mentorId)
+      const rawSlot = rawSlots.find((s) => s.id === payload.availabilitySlotId)
+      if (!rawSlot) {
         return { error: "This slot is no longer available" }
       }
+      const slot = {
+        ...rawSlot,
+        start_time: splitUtcToLocal(rawSlot.start_time, mentorTimezone).time,
+        end_time: splitUtcToLocal(rawSlot.end_time, mentorTimezone).time
+      }
 
-      const requestedStart = toMins(payload.startTime)
-      const requestedEnd = toMins(payload.endTime)
+      const requestedStart = toMins(startTime)
+      const requestedEnd = toEndMins(endTime, startTime)
       if (
         requestedEnd - requestedStart < MIN_DURATION_MINS ||
         requestedStart < toMins(slot.start_time) ||
-        requestedEnd > toMins(slot.end_time)
+        requestedEnd > toEndMins(slot.end_time, slot.start_time)
       ) {
         return { error: "Selected time is outside the mentor's availability" }
       }
@@ -427,7 +531,7 @@ export const CreateSessionRequestAction = CreateServerAction(
         if (
           repeatEndDate &&
           moment(repeatEndDate, "YYYY-MM-DD").isBefore(
-            moment(payload.sessionDate, "YYYY-MM-DD")
+            moment(sessionDate, "YYYY-MM-DD")
           )
         ) {
           return {
@@ -448,7 +552,7 @@ export const CreateSessionRequestAction = CreateServerAction(
           repeatType === "weekly" &&
           repeatEndDate &&
           moment(repeatEndDate, "YYYY-MM-DD").day() !==
-            moment(payload.sessionDate, "YYYY-MM-DD").day()
+            moment(sessionDate, "YYYY-MM-DD").day()
         ) {
           return {
             error: "Repeat-until date must fall on the same weekday as the slot"
@@ -459,7 +563,8 @@ export const CreateSessionRequestAction = CreateServerAction(
       const alreadyRequested = await HasPendingSessionRequest(
         authUser.unique_id,
         payload.mentorId,
-        payload.sessionDate,
+        mentorTimezone,
+        sessionDate,
         requestedStart,
         requestedEnd,
         repeatType,
@@ -471,7 +576,8 @@ export const CreateSessionRequestAction = CreateServerAction(
 
       const alreadyBooked = await HasAcceptedOverlap(
         payload.mentorId,
-        payload.sessionDate,
+        mentorTimezone,
+        sessionDate,
         requestedStart,
         requestedEnd,
         repeatType,
@@ -487,9 +593,11 @@ export const CreateSessionRequestAction = CreateServerAction(
         mentorId: payload.mentorId,
         menteeId: authUser.unique_id,
         availabilitySlotId: payload.availabilitySlotId,
-        sessionDate: payload.sessionDate,
-        startTime: payload.startTime,
-        endTime: payload.endTime,
+        sessionDate,
+        startTime,
+        endTime,
+        startAt: startUtc,
+        endAt: endUtc,
         sessionType: slot.session_type,
         topic: payload.topic.trim(),
         description: payload.description?.trim() || null,
@@ -785,11 +893,23 @@ type SessionRequestRow = Awaited<
 function buildEngagement(
   req: SessionRequestRow,
   viewerId: string,
+  viewerTimezone: string,
   feedbackSubmitters: string[],
   fallbackSpace: SpaceBasic | null
 ): Engagement {
   const isMentor = req.mentor_id === viewerId
   const counterpartUser = isMentor ? req.mentee : req.mentor
+
+  // Converts to the viewer's OWN zone via start_at/end_at when present, so an
+  // accepted booking reads as the same real moment for both sides — the same
+  // shared conversion used for comparing/displaying requests everywhere else
+  // (see toViewerZoneRequest). Falls back to the legacy mentor-zone-
+  // normalized fields for pre-migration rows still missing start_at/end_at.
+  const {
+    session_date: sessionDate,
+    start_time: startTime,
+    end_time: endTime
+  } = toViewerZoneRequest(req, viewerTimezone)
 
   const firstName = counterpartUser?.first_name ?? ""
   const lastName = counterpartUser?.last_name ?? ""
@@ -813,13 +933,15 @@ function buildEngagement(
     id: req.id,
     topic: displayTopic,
     description: req.description ?? "",
-    sessionDate: req.session_date,
-    startTime: req.start_time,
-    endTime: req.end_time,
+    sessionDate,
+    startTime,
+    endTime,
     sessionType: req.session_type as "1:1" | "group",
     status: deriveEngagementStatus(viewerId, confirmations, feedbackSubmitters),
     counterpart: {
+      id: counterpartUser?.unique_id ?? "",
       name: `${firstName} ${lastName}`.trim() || "Unknown",
+      email: counterpartUser?.email ?? undefined,
       role: roleParts.join(" · ") || (isMentor ? "Mentee" : "Mentor"),
       initials: `${firstName[0] ?? "?"}${lastName[0] ?? "?"}`.toUpperCase(),
       avatarUrl: counterpartUser?.profile_url ?? undefined
@@ -840,6 +962,7 @@ export const GetEngagementsAction = CreateServerAction(true, async () => {
   try {
     const authUser = await AuthUserAction()
     if (!authUser) return { error: "Unauthorised" }
+    const viewerTimezone = authUser.profile?.timezone || DEFAULT_TIMEZONE
 
     const requests = await GetEngagementsForUser(authUser.unique_id)
     const feedbackMap = await GetFeedbackSubmittersForSessions(
@@ -889,13 +1012,25 @@ export const GetEngagementsAction = CreateServerAction(true, async () => {
       const eng = buildEngagement(
         rep,
         authUser.unique_id,
+        viewerTimezone,
         repSubmitters,
         fallbackSpaces[rep.id] ?? null
       )
       engagements.push({
         ...eng,
         attendeeCount: rows.length,
-        groupSessionRequestIds: allIds
+        groupSessionRequestIds: allIds,
+        attendees: rows.map((r) => {
+          const first = r.mentee?.first_name ?? ""
+          const last = r.mentee?.last_name ?? ""
+          return {
+            id: r.mentee?.unique_id ?? r.mentee_id,
+            name: `${first} ${last}`.trim() || "Unknown",
+            email: r.mentee?.email ?? undefined,
+            initials: `${first[0] ?? "?"}${last[0] ?? "?"}`.toUpperCase(),
+            avatarUrl: r.mentee?.profile_url ?? undefined
+          }
+        })
       })
     }
 
@@ -905,6 +1040,7 @@ export const GetEngagementsAction = CreateServerAction(true, async () => {
         buildEngagement(
           req,
           authUser.unique_id,
+          viewerTimezone,
           feedbackMap[req.id] ?? [],
           fallbackSpaces[req.id] ?? null
         )
@@ -1082,9 +1218,7 @@ export const SubmitMentorshipFeedbackAction = CreateServerAction(
                 recommender_id: authUser.unique_id,
                 receiver_id: receiverId,
                 rating,
-                content:
-                  comment?.trim() ||
-                  "Recommended based on mentorship session feedback.",
+                content: comment?.trim() || "",
                 type: "mentorship"
               } as SelectRecommendation)
             )
@@ -1243,13 +1377,43 @@ export const ResubmitSessionRequestAction = CreateServerAction(
       const authUser = await AuthUserAction()
       if (!authUser) return { error: "Unauthorised" }
 
+      const existingRequest = await GetSessionRequestById(payload.requestId)
+      if (!existingRequest) {
+        return { error: "Request not found or cannot be resubmitted" }
+      }
+
+      // Same normalization as CreateSessionRequestAction — payload arrives
+      // in the resubmitting mentee's own zone (MentorCalendar.tsx builds it
+      // from viewer-zone-converted slot display); stored in the mentor's own
+      // zone so this row stays comparable with every other request for them.
+      // mentorId comes from the request row itself, not the client payload —
+      // trusting the client here would let a spoofed mentorId convert these
+      // times against the wrong mentor's zone.
+      const menteeTimezone = authUser.profile?.timezone || DEFAULT_TIMEZONE
+      const mentorProfile = await SearchUserProfile(existingRequest.mentor_id)
+      const mentorTimezone = mentorProfile?.timezone || DEFAULT_TIMEZONE
+      const startUtc = toUtcStorage(
+        payload.sessionDate,
+        payload.startTime,
+        menteeTimezone
+      )
+      const endUtc = toUtcStorage(
+        payload.sessionDate,
+        payload.endTime,
+        menteeTimezone
+      )
+      const mentorStart = splitUtcToLocal(startUtc, mentorTimezone)
+      const mentorEnd = splitUtcToLocal(endUtc, mentorTimezone)
+
       const result = await ResubmitSessionRequest(
         payload.requestId,
         authUser.unique_id,
         payload.slotId,
-        payload.sessionDate,
-        payload.startTime,
-        payload.endTime
+        mentorStart.date,
+        mentorStart.time,
+        mentorEnd.time,
+        startUtc,
+        endUtc
       )
 
       if (!result) {
@@ -1338,34 +1502,53 @@ export const GetMentorsExportAction = CreateServerAction(
   }
 )
 
+const toRating = (value: number | string | null) =>
+  value === null ? null : Number(value)
+
+/** Average rounded to 1 decimal (same as the list's SQL round(avg, 1)); null if none. */
+const averageRating = (ratings: number[]) =>
+  ratings.length
+    ? Math.round(
+        (ratings.reduce((sum, r) => sum + r, 0) / ratings.length) * 10
+      ) / 10
+    : null
+
+/** One Sessions list row (a group session is one row; mentee = its first mentee). */
+const toSessionListItem = (row: RawSessionListRow): SessionListItem => ({
+  id: row.id,
+  date: row.session_date,
+  startTime: row.start_time,
+  endTime: row.end_time,
+  topic: row.topic,
+  status: row.status,
+  mentor: {
+    id: row.mentor_id,
+    name: `${row.mentor_first_name} ${row.mentor_last_name}`.trim(),
+    email: row.mentor_email
+  },
+  mentee: {
+    id: row.mentee_id,
+    name: `${row.mentee_first_name} ${row.mentee_last_name}`.trim(),
+    email: row.mentee_email
+  },
+  menteeCount: Number(row.mentee_count),
+  mentees: (row.mentees ?? []).map((m) => ({
+    ...m,
+    rating: toRating(m.rating)
+  })),
+  ratings: {
+    mentor: toRating(row.mentor_rating),
+    mentee: toRating(row.mentee_rating)
+  }
+})
+
 export const GetSessionsListAction = CreateServerAction(
   true,
   async (filters: SessionListFilters, page: number = 1, limit: number = 10) => {
     try {
       const rows = await GetSessionsList(filters, page, limit)
 
-      const sessions: SessionListItem[] = rows.map((row) => ({
-        id: row.id,
-        date: row.session_date,
-        startTime: row.start_time,
-        endTime: row.end_time,
-        topic: row.topic,
-        status: row.status,
-        mentor: {
-          id: row.mentor_id,
-          name: `${row.mentor_first_name} ${row.mentor_last_name}`.trim(),
-          email: row.mentor_email
-        },
-        mentee: {
-          id: row.mentee_id,
-          name: `${row.mentee_first_name} ${row.mentee_last_name}`.trim(),
-          email: row.mentee_email
-        },
-        ratings: {
-          mentor: row.mentor_rating,
-          mentee: row.mentee_rating
-        }
-      }))
+      const sessions: SessionListItem[] = rows.map(toSessionListItem)
 
       const total = rows.length > 0 ? Number(rows[0].total_count) : 0
 
@@ -1396,28 +1579,7 @@ export const GetSessionsExportAction = CreateServerAction(
       await getSuperAdmin()
       const rows = await GetSessionsList(filters, 1, EXPORT_ALL_LIMIT)
 
-      const sessions: SessionListItem[] = rows.map((row) => ({
-        id: row.id,
-        date: row.session_date,
-        startTime: row.start_time,
-        endTime: row.end_time,
-        topic: row.topic,
-        status: row.status,
-        mentor: {
-          id: row.mentor_id,
-          name: `${row.mentor_first_name} ${row.mentor_last_name}`.trim(),
-          email: row.mentor_email
-        },
-        mentee: {
-          id: row.mentee_id,
-          name: `${row.mentee_first_name} ${row.mentee_last_name}`.trim(),
-          email: row.mentee_email
-        },
-        ratings: {
-          mentor: row.mentor_rating,
-          mentee: row.mentee_rating
-        }
-      }))
+      const sessions: SessionListItem[] = rows.map(toSessionListItem)
 
       return { success: true, data: sessions }
     } catch (error) {
@@ -1447,8 +1609,14 @@ export const GetSessionDetailsAction = CreateServerAction(
         spaceChannelSlug,
         isSpaceArchived,
         status,
+        mentees,
         feedback
       } = result
+
+      const toEntry = (f: { rating: number; comment: string | null }) => ({
+        rating: f.rating,
+        comment: f.comment
+      })
 
       const mentorToMentee = feedback.find(
         (f) => f.submitted_by === session.mentor_id
@@ -1456,6 +1624,20 @@ export const GetSessionDetailsAction = CreateServerAction(
       const menteeToMentor = feedback.find(
         (f) => f.submitted_by === session.mentee_id
       )
+
+      // Every mentee of the session with their own feedback to the mentor
+      // (a group session has several; a 1:1 has one).
+      const menteesToMentor = mentees.map((m) => {
+        const entry = feedback.find((f) => f.submitted_by === m.unique_id)
+        return {
+          mentee: {
+            id: m.unique_id,
+            name: `${m.first_name} ${m.last_name}`.trim(),
+            email: m.email
+          },
+          entry: entry ? toEntry(entry) : null
+        }
+      })
 
       const data: SessionDetail = {
         id: session.id,
@@ -1478,6 +1660,11 @@ export const GetSessionDetailsAction = CreateServerAction(
           name: `${mentee.first_name} ${mentee.last_name}`.trim(),
           email: mentee.email
         },
+        menteeCount: menteesToMentor.length,
+        mentees: menteesToMentor.map((m) => ({
+          ...m.mentee,
+          rating: m.entry?.rating ?? null
+        })),
         mentorProfessionalTitle: mentor.profile?.professional_title ?? null,
         mentorCompany: mentor.profile?.company ?? null,
         mentorSessionsCompleted: mentor.profile?.total_completed_sessions ?? 0,
@@ -1491,21 +1678,15 @@ export const GetSessionDetailsAction = CreateServerAction(
           : null,
         ratings: {
           mentor: mentorToMentee?.rating ?? null,
-          mentee: menteeToMentor?.rating ?? null
+          // average of the mentees' ratings, as in the Sessions list
+          mentee: averageRating(
+            menteesToMentor.flatMap((m) => (m.entry ? [m.entry.rating] : []))
+          )
         },
         feedback: {
-          mentorToMentee: mentorToMentee
-            ? {
-                rating: mentorToMentee.rating,
-                comment: mentorToMentee.comment
-              }
-            : null,
-          menteeToMentor: menteeToMentor
-            ? {
-                rating: menteeToMentor.rating,
-                comment: menteeToMentor.comment
-              }
-            : null
+          mentorToMentee: mentorToMentee ? toEntry(mentorToMentee) : null,
+          menteeToMentor: menteeToMentor ? toEntry(menteeToMentor) : null,
+          menteesToMentor
         }
       }
 
@@ -1513,6 +1694,53 @@ export const GetSessionDetailsAction = CreateServerAction(
     } catch (error) {
       console.error("GetSessionDetailsAction error:", error)
       return { success: false, error: "Failed to fetch session details" }
+    }
+  }
+)
+
+/** Super Admin only — unique mentees with at least one completed session
+ * (see GetEngagedMenteesList). Backs the "Total mentees" card and its list;
+ * live, not from the report snapshot. */
+export const GetEngagedMenteesListAction = CreateServerAction(
+  true,
+  async (
+    search?: string,
+    page: number = 1,
+    limit: number = ENGAGED_MENTEES_PAGE_LIMIT
+  ) => {
+    try {
+      await getSuperAdmin()
+      const rows = await GetEngagedMenteesList(search, page, limit)
+
+      const mentees: EngagedMenteeItem[] = rows.map((row) => ({
+        id: row.user_id,
+        name: `${row.first_name} ${row.last_name}`.trim(),
+        email: row.email,
+        avatarUrl: row.profile_url,
+        institute: row.institute,
+        degree: row.degree,
+        completedSessions: Number(row.completed_sessions),
+        mentorsCount: Number(row.mentors_count),
+        lastSessionDate: row.last_session_date
+      }))
+
+      const total = rows.length > 0 ? Number(rows[0].total_count) : 0
+
+      return {
+        success: true,
+        data: {
+          mentees,
+          pagination: {
+            total,
+            page,
+            limit,
+            totalPages: Math.ceil(total / limit)
+          } satisfies PaginationType
+        }
+      }
+    } catch (error) {
+      console.error("GetEngagedMenteesListAction error:", error)
+      return { success: false, error: "Failed to fetch mentees" }
     }
   }
 )
@@ -1530,9 +1758,21 @@ export const GetSessionDetailsAction = CreateServerAction(
  * slots, matching what the mentor's own calendar view shows per-day.
  * Time-of-day: if a slot's first remaining occurrence is today but its start
  * time has already passed, expansion starts from tomorrow instead.
+ *
+ * start_time/end_time come back from GetAvailabilitySlotsList as raw UTC
+ * datetimes — converted here to each mentor's own local "HH:mm" (via their
+ * profile.timezone) before any of the date-only expansion math below runs.
  */
 async function getUpcomingAvailabilityOccurrences() {
-  const rows = await GetAvailabilitySlotsList()
+  const rawRows = await GetAvailabilitySlotsList()
+  const rows = rawRows.map((row) => {
+    const timezone = row.timezone || DEFAULT_TIMEZONE
+    return {
+      ...row,
+      start_time: splitUtcToLocal(row.start_time, timezone).time,
+      end_time: splitUtcToLocal(row.end_time, timezone).time
+    }
+  })
   const now = moment()
   const todayStr = now.format("YYYY-MM-DD")
   const tomorrowStr = now.clone().add(1, "day").format("YYYY-MM-DD")

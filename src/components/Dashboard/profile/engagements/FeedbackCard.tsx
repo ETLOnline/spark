@@ -1,6 +1,8 @@
 import { Globe, Lock, Star } from "lucide-react"
 import { cn } from "@/src/lib/utils"
+import { Avatar, AvatarFallback, AvatarImage } from "@/src/components/ui/avatar"
 import { FeedbackItem } from "./types"
+import { ProfileNameLink } from "./ParticipantIdentity"
 
 interface FeedbackCardProps {
   item: FeedbackItem
@@ -16,13 +18,22 @@ export function FeedbackCard({ item, isMentor }: FeedbackCardProps) {
       {/* Header */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
-          <div className="h-7 w-7 rounded-full bg-foreground/10 flex items-center justify-center text-[10px] font-semibold shrink-0">
-            {item.submittedBy.initials}
-          </div>
+          {/* Profile photo, with initials as the fallback */}
+          <Avatar className="h-7 w-7 shrink-0">
+            <AvatarImage
+              src={item.submittedBy.avatarUrl}
+              alt={item.submittedBy.name}
+            />
+            <AvatarFallback className="bg-foreground/10 text-[10px] font-semibold">
+              {item.submittedBy.initials}
+            </AvatarFallback>
+          </Avatar>
           <div className="min-w-0">
-            <p className="text-xs font-semibold truncate">
-              {item.submittedBy.name}
-            </p>
+            <ProfileNameLink
+              id={item.submittedBy.id}
+              name={item.submittedBy.name}
+              className="text-xs font-semibold"
+            />
             <p className="text-[10px] text-muted-foreground">{label}</p>
           </div>
         </div>

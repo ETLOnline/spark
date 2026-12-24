@@ -1,6 +1,6 @@
 "use client"
 
-import { useMemo, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import moment from "moment-timezone"
 import {
   CheckCircle2,
@@ -14,7 +14,7 @@ import {
   Users
 } from "lucide-react"
 import { cn } from "@/src/lib/utils"
-import { SelectMentorAvailability, SelectSessionRequest } from "@/src/db/schema"
+import { SelectSessionRequest } from "@/src/db/schema"
 import { DAY_HEADERS, MONTH_NAMES } from "@/src/utils/constants"
 import {
   countOverlappingRequests,
@@ -22,6 +22,7 @@ import {
   getSlotsForDate,
   isPastDate,
   isSlotFullyBooked,
+  LocalAvailabilitySlot,
   myAcceptedRequestsFor,
   myPendingRequestFor,
   myRescheduledRequestFor,
@@ -31,7 +32,8 @@ import {
 
 interface MentorCalendarGridProps {
   today: Date
-  slots: SelectMentorAvailability[]
+  slots: LocalAvailabilitySlot[]
+  viewerTimezone: string
   isMyProfile: boolean
   myRequests: SelectSessionRequest[]
   bookedRequests: SelectSessionRequest[]
@@ -43,6 +45,7 @@ interface MentorCalendarGridProps {
 export function MentorCalendarGrid({
   today,
   slots,
+  viewerTimezone,
   isMyProfile,
   myRequests,
   bookedRequests,
@@ -54,6 +57,16 @@ export function MentorCalendarGrid({
   const [currentDate, setCurrentDate] = useState(
     moment(today).startOf("month").toDate()
   )
+
+  // `today` only ever changes when the viewer's timezone resolves/changes
+  // (see MentorCalendar.tsx) — re-anchor navigation to it every time, since
+  // otherwise `currentDate`'s initial value (computed before resolution, in
+  // whatever default zone was active then) stays frozen as a now-stale
+  // absolute instant forever, silently landing on the wrong month/week.
+  useEffect(() => {
+    setCurrentDate(moment(today).startOf("month").toDate())
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [today])
 
   const goBack = () => {
     if (view === "month") {
@@ -117,22 +130,29 @@ export function MentorCalendarGrid({
     )
   }, [currentDate])
 
-  const year = currentDate.getFullYear(),
-    month = currentDate.getMonth()
+  // Native Date getters (.getMonth(), .getDate(), .toDateString(), ...) always
+  // read the browser's actual ambient zone — bypassing moment.tz.setDefault,
+  // which MentorCalendar.tsx uses to pin everything to the viewer's own zone.
+  // Routing every read through moment() instead keeps this grid in the same
+  // zone as the slot data it's placing into cells.
+  const year = moment(currentDate).year(),
+    month = moment(currentDate).month()
 
   const headerLabel = useMemo(() => {
     if (view === "month") return `${MONTH_NAMES[month]} ${year}`
     const s = weekDays[0],
       e = weekDays[6]
     if (!s || !e) return ""
-    return s.getMonth() === e.getMonth()
-      ? `${MONTH_NAMES[s.getMonth()]} ${s.getDate()} – ${e.getDate()}, ${s.getFullYear()}`
-      : `${MONTH_NAMES[s.getMonth()]} ${s.getDate()} – ${MONTH_NAMES[e.getMonth()]} ${e.getDate()}, ${e.getFullYear()}`
+    const sm = moment(s),
+      em = moment(e)
+    return sm.month() === em.month()
+      ? `${MONTH_NAMES[sm.month()]} ${sm.date()} – ${em.date()}, ${sm.year()}`
+      : `${MONTH_NAMES[sm.month()]} ${sm.date()} – ${MONTH_NAMES[em.month()]} ${em.date()}, ${em.year()}`
   }, [view, month, year, weekDays])
 
   const isCurrentMonth = (d: Date) =>
-    d.getMonth() === month && d.getFullYear() === year
-  const isToday = (d: Date) => d.toDateString() === today.toDateString()
+    moment(d).month() === month && moment(d).year() === year
+  const isToday = (d: Date) => moment(d).isSame(today, "day")
 
   // Keys for all slot_suggested occurrences this mentee was offered
   const suggestedOccurrenceKeys = useMemo(() => {
@@ -148,7 +168,7 @@ export function MentorCalendarGrid({
   }, [myRequests])
 
   const renderCell = (date: Date, inMonth: boolean) => {
-    const daySlots = getSlotsForDate(slots, date)
+    const daySlots = getSlotsForDate(slots, date, viewerTimezone)
     const clickable = isMyProfile || (daySlots.length > 0 && !isPastDate(date))
     const dateStr = moment(date).format("YYYY-MM-DD")
     return (
@@ -172,7 +192,7 @@ export function MentorCalendarGrid({
                 : "text-foreground"
             )}
           >
-            {date.getDate()}
+            {moment(date).date()}
           </span>
         </div>
         {daySlots.slice(0, 2).map((slot) => {
