@@ -146,7 +146,7 @@ const activityRules: InsertActivityRules[] = [
     required_verification: false,
     is_active: true,
     description:
-      "RP awarded to student when their milestone is approved by an advisor"
+      "RP awarded to student when their task is approved by an advisor"
   },
   {
     rule_id: 11,
@@ -170,8 +170,7 @@ const activityRules: InsertActivityRules[] = [
     category_group: "milestone",
     required_verification: false,
     is_active: true,
-    description:
-      "RP for advisor after verifying and approving a student milestone"
+    description: "RP for advisor after verifying and approving a student task"
   },
   {
     rule_id: 13,

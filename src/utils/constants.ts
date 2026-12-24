@@ -286,7 +286,7 @@ export const onboardingRewardData = [
     color: "bg-purple-50"
   },
   {
-    action: "Complete a Milestone",
+    action: "Complete a Task",
     reward: "+150 RP + 50 SC",
     color: "bg-yellow-50"
   },
