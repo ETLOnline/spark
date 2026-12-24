@@ -24,6 +24,7 @@ import { RewardLevelsSeed } from "./RewardLevelsSeed"
 import { BackfillLedgerCommunityIdSeed } from "./BackfillLedgerCommunityIdSeed"
 import { DeduplicateUserRolesSeed } from "./DeduplicateUserRolesSeed"
 import { PersonalEmailDomainsSeed } from "./PersonalEmailDomainsSeed"
+import { DeduplicateAdvisorRequestAdvisorIdsSeed } from "./DeduplicateAdvisorRequestAdvisorIdsSeed"
 import { BackfillProvideAdvisorySeed } from "./BackfillProvideAdvisorySeed"
 import { ClearDefaultMentorshipFeedbackSeed } from "./ClearDefaultMentorshipFeedbackSeed"
 import { MigrateMentorAvailabilityToSlotsSeed } from "./MigrateMentorAvailabilityToSlotsSeed"
@@ -56,6 +57,7 @@ const SEEDERS: Record<string, () => Promise<void>> = {
   DeduplicateUserRolesSeed,
   IdentityVerificationEmailSeed,
   PersonalEmailDomainsSeed,
+  DeduplicateAdvisorRequestAdvisorIdsSeed,
   BackfillProvideAdvisorySeed,
   ClearDefaultMentorshipFeedbackSeed,
   MigrateMentorAvailabilityToSlotsSeed,
@@ -81,6 +83,7 @@ async function runSeeders() {
       "ContactUsEmailTemplatesSeed",
       "BackfillLedgerCommunityIdSeed",
       "IdentityVerificationEmailSeed",
+      "DeduplicateAdvisorRequestAdvisorIdsSeed",
       // One-time backfill; re-running would re-enable advisors who opted out
       "BackfillProvideAdvisorySeed",
       "ClearDefaultMentorshipFeedbackSeed",

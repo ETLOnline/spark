@@ -96,7 +96,7 @@ export const ADVISOR_REQUEST_COLUMNS = [
   "Community",
   "Channel",
   "Space",
-  ""
+  "Action"
 ]
 
 /** Columns of the Projects Completed table (CompletedProjectsView). */
