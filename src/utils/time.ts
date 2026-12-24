@@ -8,6 +8,19 @@ export function toMins(time: string) {
   return h * 60 + m
 }
 
+/** Minutes-since-midnight for an END time, paired with its own start time —
+ * rolled onto the next day (+1440) when it's strictly before that start, so
+ * a slot/booking crossing midnight (e.g. 23:30-00:00) compares as 1410-1440
+ * instead of 1410-0, which would otherwise look like end < start and get
+ * rejected or mismatched against the actual start/end window comparisons.
+ * An end EQUAL to the start is left unwrapped (0 duration) — that's a
+ * degenerate input, not a deliberate midnight crossing. */
+export function toEndMins(endTime: string, startTime: string) {
+  const start = toMins(startTime)
+  const end = toMins(endTime)
+  return end < start ? end + 24 * 60 : end
+}
+
 export interface RecurrencePattern {
   date: string // YYYY-MM-DD anchor / first occurrence
   repeat_type: string // "none" | "daily" | "weekly"

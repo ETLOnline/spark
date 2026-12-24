@@ -7,7 +7,6 @@ import {
   createTaskComment,
   DeleteTaskComment,
   getTaskCommentById,
-  getTaskCommentsByTaskId,
   UpdateTaskComment
 } from "@/src/db/data-access/tasks/taskComments/query"
 import { GetTaskById } from "@/src/db/data-access/tasks/query"
@@ -66,23 +65,6 @@ export const CreateTaskCommentAction = CreateServerAction(
       }
     } catch (e: any) {
       console.error("Server action error creating task comment:", e)
-      return {
-        success: false,
-        error: e.message || "An unexpected error occurred."
-      }
-    }
-  }
-)
-
-export const GetTaskCommentsAction = CreateServerAction(
-  true,
-  async (filter) => {
-    try {
-      const { taskId, limit, offset } = filter
-      const comments = await getTaskCommentsByTaskId(taskId, limit, offset)
-      return { success: true, data: comments }
-    } catch (e: any) {
-      console.error("Server action error fetching task comments:", e)
       return {
         success: false,
         error: e.message || "An unexpected error occurred."

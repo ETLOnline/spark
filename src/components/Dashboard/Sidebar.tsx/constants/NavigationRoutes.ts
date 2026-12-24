@@ -5,6 +5,8 @@ import {
   Boxes,
   Calendar,
   CalendarClock,
+  CalendarDays,
+  Handshake,
   Inbox,
   LayoutDashboard,
   LifeBuoy,
@@ -17,6 +19,7 @@ import {
   User,
   Group
 } from "lucide-react"
+import { MENTOR_PERMISSION } from "@/src/utils/constants"
 
 export const siteRoutes: SiteRoutes = {
   navMain: [
@@ -89,13 +92,26 @@ export const siteRoutes: SiteRoutes = {
       icon: Inbox,
       permission: "advisory.advisor.view_requests"
     },
+    // Mentor-only item (users who can add availability)
+    {
+      title: "Your Calendar",
+      url: "/profile/availability",
+      icon: CalendarDays,
+      permission: MENTOR_PERMISSION
+    },
+    {
+      title: "Your Mentorship Sessions",
+      url: "/profile/engagements",
+      icon: Handshake,
+      permission: MENTOR_PERMISSION
+    },
     {
       // Same page + permission as the "Session Requests" button on the
       // mentor's profile (and the page's own guard)
       title: "Mentoring Requests",
       url: "/profile/session-requests",
       icon: CalendarClock,
-      permission: "mentorship.add_availibility"
+      permission: MENTOR_PERMISSION
     }
   ],
   testNav: [

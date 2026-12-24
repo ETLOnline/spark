@@ -33,6 +33,7 @@ import type {
 } from "@/src/types/Mentorship/Mentorship"
 import { formatTime } from "@/src/components/Dashboard/profile/mentor-calendar/mentorCalendarUtils"
 import { downloadCsv } from "../csv"
+import { MenteeRatingCell, SessionMenteeCell } from "./SessionMenteeCell"
 
 const STATUS_TABS: { value: SessionListStatusFilter | "all"; label: string }[] =
   [
@@ -114,10 +115,11 @@ export default function SessionsListView() {
         "Mentor email",
         "Mentee name",
         "Mentee email",
+        "Total mentees",
         "Topic",
         "Status",
         "Mentor rating",
-        "Mentee rating"
+        "Mentee rating (average)"
       ],
       res.data.map((s) => [
         moment(s.date).format("MMM D, YYYY"),
@@ -125,8 +127,14 @@ export default function SessionsListView() {
         formatTime(s.endTime),
         s.mentor.name,
         s.mentor.email,
-        s.mentee.name,
-        s.mentee.email,
+        // group session: every mentee, comma separated, same order in both
+        (s.mentees.length ? s.mentees : [s.mentee])
+          .map((m) => m.name)
+          .join(", "),
+        (s.mentees.length ? s.mentees : [s.mentee])
+          .map((m) => m.email)
+          .join(", "),
+        s.menteeCount,
         s.topic,
         STATUS_LABEL[s.status],
         s.ratings.mentor ?? "",
@@ -254,10 +262,11 @@ export default function SessionsListView() {
                       </div>
                     </TableCell>
                     <TableCell>
-                      <div className="font-medium">{session.mentee.name}</div>
-                      <div className="text-xs text-muted-foreground">
-                        {session.mentee.email}
-                      </div>
+                      {/* Group session: first mentee + "+N" tooltip for the rest */}
+                      <SessionMenteeCell
+                        mentee={session.mentee}
+                        mentees={session.mentees}
+                      />
                     </TableCell>
                     <TableCell className="max-w-[16rem] truncate">
                       {session.topic}
@@ -277,7 +286,10 @@ export default function SessionsListView() {
                         </span>
                         <span className="flex items-center gap-1">
                           <span className="text-muted-foreground">Mentee</span>
-                          <RatingCell rating={session.ratings.mentee} />
+                          <MenteeRatingCell
+                            average={session.ratings.mentee}
+                            mentees={session.mentees}
+                          />
                         </span>
                       </div>
                     </TableCell>

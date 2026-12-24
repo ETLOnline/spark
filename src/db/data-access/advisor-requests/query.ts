@@ -164,6 +164,8 @@ export const GetEligibleAdvisorsForDomain = async (
     on u.unique_id = ur.user_id
     inner join user_tags ut
     on ut.user_id = ur.user_id
+    inner join profile pr
+    on pr.user_id = u.unique_id and pr.provide_advisory = true
     where p.namespace = ${namespace} and p.action = ${action} and ut.tag_id = ${domainTagId}
   `
   )

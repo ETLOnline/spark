@@ -46,9 +46,41 @@ export interface RawSessionListRow {
   mentee_first_name: string
   mentee_last_name: string
   mentee_email: string
-  mentor_rating: number | null
-  mentee_rating: number | null
+  /** Mentees in the session (> 1 for a group session); mentee_* is the first. */
+  mentee_count: number | string
+  /** Every mentee of the session with their own rating, first mentee first. */
+  mentees: SessionMenteeInfo[] | null
+  mentor_rating: number | string | null
+  /** Average of the mentees' ratings (the one rating for a 1:1). */
+  mentee_rating: number | string | null
   total_count: number | string
+}
+
+export interface RawEngagedMenteeRow {
+  user_id: string
+  first_name: string
+  last_name: string
+  email: string
+  profile_url: string | null
+  institute: string | null
+  degree: string | null
+  completed_sessions: number | string
+  mentors_count: number | string
+  last_session_date: string | null
+  total_count: number | string
+}
+
+/** A user who has at least one completed mentorship session as mentee. */
+export interface EngagedMenteeItem {
+  id: string
+  name: string
+  email: string
+  avatarUrl: string | null
+  institute: string | null
+  degree: string | null
+  completedSessions: number
+  mentorsCount: number
+  lastSessionDate: string | null
 }
 
 export interface SessionPartyInfo {
@@ -57,17 +89,28 @@ export interface SessionPartyInfo {
   email: string
 }
 
+/** A session's mentee with their own rating of the session (null = no feedback yet). */
+export interface SessionMenteeInfo extends SessionPartyInfo {
+  rating: number | null
+}
+
 export interface SessionListItem {
   id: number
   date: string
   startTime: string
   endTime: string
   mentor: SessionPartyInfo
+  /** First mentee of the session; see menteeCount for group sessions. */
   mentee: SessionPartyInfo
+  /** Number of mentees (> 1 for a group session). */
+  menteeCount: number
+  /** Every mentee of the session (one for a 1:1) with their own rating, first mentee first. */
+  mentees: SessionMenteeInfo[]
   topic: string
   status: SessionListStatusFilter
   ratings: {
     mentor: number | null
+    /** Average of the mentees' ratings (the one rating for a 1:1). */
     mentee: number | null
   }
 }
@@ -91,8 +134,15 @@ export interface SessionDetail extends SessionListItem {
     isArchived: boolean
   } | null
   feedback: {
+    /** The mentor's feedback (group-wide for a group session). */
     mentorToMentee: SessionFeedbackEntry | null
+    /** The first mentee's feedback (the only one for a 1:1). */
     menteeToMentor: SessionFeedbackEntry | null
+    /** Each mentee's feedback to the mentor, in the same order as `mentees`. */
+    menteesToMentor: {
+      mentee: SessionPartyInfo
+      entry: SessionFeedbackEntry | null
+    }[]
   }
 }
 
@@ -103,11 +153,15 @@ export interface RawAvailabilitySlotRow {
   mentor_last_name: string
   mentor_email: string
   date: string
+  /** Raw UTC datetime string — convert to the mentor's local time-of-day
+   * using `timezone` before treating this as a wall-clock "HH:mm". */
   start_time: string
   end_time: string
   session_type: string
   repeat_type: string
   repeat_end_date: string | null
+  /** The mentor's own profile.timezone, defaults applied by callers. */
+  timezone: string | null
 }
 
 /** `date` is the slot's next upcoming occurrence (computed), not necessarily
