@@ -277,7 +277,7 @@ export function InviteUserDialog({
           <DialogDescription>
             Invite users to join your{" "}
             {entityType === "space" ? "space" : "channel"} via{" "}
-            {type.length > 1 ? type.join(", ") : type[0]}.
+            {type.join(" or ")}.
           </DialogDescription>
         </DialogHeader>
 
