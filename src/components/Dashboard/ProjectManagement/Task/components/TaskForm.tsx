@@ -142,6 +142,8 @@ export default function TaskForm({
   )
   const [searchParentTask, setSearchParentTask] = useState("")
   const [parentTasks, setParentTasks] = useState<SelectTask[]>([])
+  const [lastParentSearch, setLastParentSearch] = useState("")
+  const [parentSearchLoading, setParentSearchLoading] = useState(false)
   const [getSubTaskTaskLoading, setGetSubTaskTaskLoading] = useState(false)
   const [popoverOpen, setPopoverOpen] = useState(false)
   const authUser = useAtomValue(userStore.AuthUser)
@@ -388,23 +390,45 @@ export default function TaskForm({
     form.watch("task_type") === TaskType.EPIC
 
   const handleSearchParent = async () => {
-    const type = getParentTypes(
-      selectedTask?.task_type || form.watch("task_type")
+    const searchTerm = searchParentTask.trim()
+    if (!searchTerm) return
+
+    const currentType = form.watch("task_type") || selectedTask?.task_type
+    // When no type is chosen yet (new task), allow the container parents
+    // that any standard item (story/task/bug) can belong to: Epic / Feature.
+    const parentTypeKeys = (
+      currentType ? getParentTypes(currentType) : getParentTypes(TaskType.TASK)
+    ).map((t) => t.key)
+
+    if (parentTypeKeys.length === 0) return
+
+    // Epics/Features live in the backlog while their children are pulled into
+    // sprints, so search them project-wide. Story/Task parents (for subtasks)
+    // must stay in the same sprint/backlog as the subtask.
+    const isContainerParent = parentTypeKeys.every(
+      (t) => t === TaskType.EPIC || t === TaskType.FEATURE
     )
 
-    const selectedTaskSprintId = selectedTask?.sprint_id ?? undefined
+    if (parentSearchLoading) return
+    setLastParentSearch(searchTerm)
+    setParentSearchLoading(true)
 
-    if (type.length === 0 || !searchParentTask) return
+    try {
+      const res = await GetLinkedTasksAction({
+        project_id: projectId,
+        type: parentTypeKeys,
+        searchedItem: searchTerm,
+        ...(isContainerParent
+          ? { ignoreSprint: true }
+          : { sprint_id: selectedTask?.sprint_id ?? undefined })
+      })
 
-    const res = await GetLinkedTasksAction({
-      project_id: projectId,
-      type: type.map((t) => t.key),
-      searchedItem: searchParentTask,
-      sprint_id: selectedTaskSprintId
-    })
-
-    if (res.success && res.data) {
-      setParentTasks(res.data.tasks)
+      if (res.success && res.data) {
+        // A task can never be its own parent
+        setParentTasks(res.data.tasks.filter((t) => t.id !== selectedTask?.id))
+      }
+    } finally {
+      setParentSearchLoading(false)
     }
   }
 
@@ -873,7 +897,12 @@ export default function TaskForm({
                         defaultValue=""
                         control={form.control}
                         render={({ field }) => {
-                          const parentTask = selectedTask?.parentTask
+                          const selectedParentId = form.watch("parent_task_id")
+                          const parentTask = selectedParentId
+                            ? (parentTasks.find(
+                                (t) => t.id === selectedParentId
+                              ) ?? selectedTask?.parentTask)
+                            : selectedTask?.parentTask
                           const childTasks = selectedTask?.subTasks
 
                           const validTypes = parentTask?.task_type
@@ -1106,9 +1135,25 @@ export default function TaskForm({
                                           placeholder="Search..."
                                           value={searchParentTask}
                                           onValueChange={setSearchParentTask}
+                                          onKeyDown={(e) => {
+                                            if (e.key !== "Enter") return
+                                            // Same term already searched: let cmdk
+                                            // select the highlighted result as usual.
+                                            if (
+                                              parentTasks.length > 0 &&
+                                              searchParentTask.trim() ===
+                                                lastParentSearch
+                                            )
+                                              return
+                                            e.preventDefault()
+                                            e.stopPropagation()
+                                            handleSearchParent()
+                                          }}
                                         />
                                         <Button
+                                          type="button"
                                           onClick={handleSearchParent}
+                                          disabled={parentSearchLoading}
                                           size="icon"
                                           variant="ghost"
                                         >
@@ -1129,7 +1174,11 @@ export default function TaskForm({
                                           </CommandItem>
                                         ) : null}
 
-                                        {parentTasks.length > 0 ? (
+                                        {parentSearchLoading ? (
+                                          <div className="flex justify-center items-center py-3">
+                                            <Loader />
+                                          </div>
+                                        ) : parentTasks.length > 0 ? (
                                           parentTasks.map((option) => (
                                             <CommandItem
                                               key={option.id}
