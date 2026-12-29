@@ -15,6 +15,7 @@ import { Avatar, AvatarFallback } from "@/src/components/ui/avatar"
 import { Badge } from "@/src/components/ui/badge"
 import { SelectChannel, SelectCommunity, SelectSpace } from "@/src/db/schema"
 import {
+  getSpaceBasePath,
   isEntityChannel,
   isEntityCommunity,
   isEntitySpace
@@ -53,7 +54,7 @@ const getEntityRedirectPath = (
     return `/channels/${entity.channel_slug}/spaces`
   }
   if (isEntitySpace(entity)) {
-    return `/channels/${entity.channel?.channel_slug}/spaces/${entity.space_slug}`
+    return getSpaceBasePath(entity.channel?.channel_slug, entity.space_slug)
   }
   return "/"
 }
