@@ -9,6 +9,8 @@ import { AuthUserAction } from "@/src/server-actions/User/AuthUserAction"
 import { isSuperAdmin } from "@/src/utils/helpers"
 import UnauthorizedAccessScreen from "@/src/components/common/UnauthorizedAccessScreen"
 import { getRoleByEntityTypeAndIdAction } from "@/src/server-actions/UserRoles/UserRole"
+import { GetLatestAdvisorRequestForSpaceAction } from "@/src/server-actions/AdvisorRequest/AdvisorRequest"
+import { AdvisorRequestStatus } from "@/src/types/AdvisorRequest/AdvisorRequest"
 
 interface Props {
   params: Promise<{
@@ -37,6 +39,16 @@ async function SpaceUsersPage({ params }: Props) {
     await getRoleByEntityTypeAndIdAction("SPACE", currentSpace.data.id)
   ).data
 
+  // The assigned advisor is whoever accepted the space's latest advisory
+  // request. Shown as a separate tag; it never changes the user's scope role.
+  const advisorRequest = currentSpace.data.is_FYP_enable
+    ? (await GetLatestAdvisorRequestForSpaceAction(currentSpace.data.id)).data
+    : null
+  const advisorId =
+    advisorRequest?.status === AdvisorRequestStatus.ACCEPTED
+      ? advisorRequest.accepted_by
+      : null
+
   const userSpaceRoles = authUser.roles.filter(
     (ur) =>
       ur?.role?.entity_type === "SPACE" &&
@@ -57,6 +69,7 @@ async function SpaceUsersPage({ params }: Props) {
         entity={currentSpace.data}
         userList={spaceUsers || []}
         scopedRoles={scopedRoles || []}
+        advisorId={advisorId}
       />
     </Suspense>
   )
