@@ -45,33 +45,33 @@ async function layout({ children, params }: Props) {
     ? projectUser.find((user) => user.user_id === authUser.unique_id)
     : undefined
 
+  if (!userRole && !isAdmin) {
+    return (
+      <PrivatePage
+        page="project"
+        pageHref={`${getSpaceBasePath(
+          currSpace.data?.channel?.channel_slug,
+          currSpace.data?.space_slug ?? ""
+        )}?page-type=project-management`}
+      />
+    )
+  }
+
   return (
     <div className="flex flex-col md:grid md:grid-cols-12 w-full md:h-[calc(100vh-6rem)] md:overflow-hidden">
-      {userRole || isAdmin ? (
-        <>
-          <div className="md:col-span-2 md:border-r md:overflow-y-auto border-b md:border-b-0 mb-2 shrink-0">
-            <ProjectSidebar
-              currProject={currentProject}
-              statusList={projectStatusList.data ?? []}
-              currSpace={currSpace.data}
-            />
-          </div>
-
-          <div className="flex-1 md:col-span-10 md:overflow-hidden min-h-0">
-            <div className="grid grid-cols-1 md:h-full px-2 md:px-4">
-              {children}
-            </div>
-          </div>
-        </>
-      ) : (
-        <PrivatePage
-          page="project"
-          pageHref={`${getSpaceBasePath(
-            currSpace.data?.channel?.channel_slug,
-            currSpace.data?.space_slug ?? ""
-          )}?page-type=project-management`}
+      <div className="md:col-span-2 md:border-r md:overflow-y-auto border-b md:border-b-0 mb-2 shrink-0">
+        <ProjectSidebar
+          currProject={currentProject}
+          statusList={projectStatusList.data ?? []}
+          currSpace={currSpace.data}
         />
-      )}
+      </div>
+
+      <div className="flex-1 md:col-span-10 md:overflow-hidden min-h-0">
+        <div className="grid grid-cols-1 md:h-full px-2 md:px-4">
+          {children}
+        </div>
+      </div>
     </div>
   )
 }
