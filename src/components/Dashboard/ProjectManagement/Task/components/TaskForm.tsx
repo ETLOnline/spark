@@ -144,6 +144,11 @@ export default function TaskForm({
   const [parentTasks, setParentTasks] = useState<SelectTask[]>([])
   const [lastParentSearch, setLastParentSearch] = useState("")
   const [parentSearchLoading, setParentSearchLoading] = useState(false)
+  // Parent picked from search results; kept separately so the search list
+  // can be cleared on close without losing the selected parent's details.
+  const [pickedParentTask, setPickedParentTask] = useState<SelectTask | null>(
+    null
+  )
   const [getSubTaskTaskLoading, setGetSubTaskTaskLoading] = useState(false)
   const [popoverOpen, setPopoverOpen] = useState(false)
   const authUser = useAtomValue(userStore.AuthUser)
@@ -431,6 +436,14 @@ export default function TaskForm({
       setParentSearchLoading(false)
     }
   }
+
+  // Start every parent search fresh: clear the term and results on close
+  useEffect(() => {
+    if (popoverOpen) return
+    setSearchParentTask("")
+    setParentTasks([])
+    setLastParentSearch("")
+  }, [popoverOpen])
 
   const getSubTasks = async () => {
     if (!selectedTask) return
@@ -899,9 +912,9 @@ export default function TaskForm({
                         render={({ field }) => {
                           const selectedParentId = form.watch("parent_task_id")
                           const parentTask = selectedParentId
-                            ? (parentTasks.find(
-                                (t) => t.id === selectedParentId
-                              ) ?? selectedTask?.parentTask)
+                            ? pickedParentTask?.id === selectedParentId
+                              ? pickedParentTask
+                              : selectedTask?.parentTask
                             : selectedTask?.parentTask
                           const childTasks = selectedTask?.subTasks
 
@@ -1054,9 +1067,10 @@ export default function TaskForm({
                         render={({ field }) => {
                           const parentTask = selectedTask?.parentTask
 
-                          const selectedParentTask = parentTasks.find(
-                            (task) => task.id === field.value
-                          )
+                          const selectedParentTask =
+                            pickedParentTask?.id === field.value
+                              ? pickedParentTask
+                              : undefined
 
                           const shownParent =
                             field.value === ""
@@ -1166,6 +1180,7 @@ export default function TaskForm({
                                           <CommandItem
                                             onSelect={() => {
                                               field.onChange("")
+                                              setPickedParentTask(null)
                                               setActiveField(null)
                                               setPopoverOpen(false)
                                             }}
@@ -1184,6 +1199,7 @@ export default function TaskForm({
                                               key={option.id}
                                               onSelect={() => {
                                                 field.onChange(option.id)
+                                                setPickedParentTask(option)
                                                 setActiveField(null)
                                                 setPopoverOpen(false)
                                               }}
