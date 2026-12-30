@@ -15,8 +15,8 @@ export const MentorshipRankingUserSchema = z.object({
 
 export const MentorshipReportSchema = z.object({
   // Mentor-role users: total headcount, is_mentor_active count, profile.verified
-  // count. NOTE: is_mentor_active has no recency logic (title+company filled +
-  // ever added >=1 availability slot, no date check) — see module code comment.
+  // count. NOTE: is_mentor_active has no recency logic (ever added >=1
+  // availability slot, no date check) — see module code comment.
   total: z.number(),
   active: z.number(),
   verified: z.number(),
