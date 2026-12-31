@@ -1,4 +1,15 @@
-import { and, between, count, eq, gt, inArray, lte, sql } from "drizzle-orm"
+import {
+  and,
+  between,
+  count,
+  eq,
+  gt,
+  inArray,
+  isNull,
+  lte,
+  or,
+  sql
+} from "drizzle-orm"
 import { db } from "../.."
 import {
   activityRulesTable,
@@ -189,7 +200,14 @@ export async function GetRewardLevel(points: number) {
     const res = await db.query.rewardLevelTable.findFirst({
       where: and(
         lte(rewardLevelTable.min_points, points),
-        gt(rewardLevelTable.max_points, points)
+        // The top level is open-ended (max_points = null) — treat a null
+        // upper bound as unbounded so points at/above the highest threshold
+        // still match. Without this, SQL `null > points` is NULL (false) and
+        // no level matches, leaving the user's level frozen below the top.
+        or(
+          isNull(rewardLevelTable.max_points),
+          gt(rewardLevelTable.max_points, points)
+        )
       )
     })
     return res

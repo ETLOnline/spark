@@ -13,6 +13,7 @@ interface TrustOverViewProps {
   levelId: number
   progressPercent: number
   pointsNeeded: number
+  isMaxLevel?: boolean
 }
 
 export function TrustOverView({
@@ -21,7 +22,8 @@ export function TrustOverView({
   levelName,
   levelId,
   progressPercent,
-  pointsNeeded
+  pointsNeeded,
+  isMaxLevel = false
 }: TrustOverViewProps) {
   return (
     <div className="w-full min-w-0 space-y-6">
@@ -103,7 +105,9 @@ export function TrustOverView({
           </div>
           <Progress value={progressPercent} className="h-2" />
           <p className="text-xs text-muted-foreground">
-            {pointsNeeded.toLocaleString()} points needed
+            {isMaxLevel
+              ? "Max level reached"
+              : `${pointsNeeded.toLocaleString()} points needed`}
           </p>
         </div>
       </Card>

@@ -29,6 +29,7 @@ import { BackfillProvideAdvisorySeed } from "./BackfillProvideAdvisorySeed"
 import { ClearDefaultMentorshipFeedbackSeed } from "./ClearDefaultMentorshipFeedbackSeed"
 import { MigrateMentorAvailabilityToSlotsSeed } from "./MigrateMentorAvailabilityToSlotsSeed"
 import { BackfillSessionRequestStartAtSeed } from "./BackfillSessionRequestStartAtSeed"
+import { BackfillUserRewardLevelsSeed } from "./BackfillUserRewardLevelsSeed"
 
 const SEEDERS: Record<string, () => Promise<void>> = {
   FeatureSeed,
@@ -61,7 +62,8 @@ const SEEDERS: Record<string, () => Promise<void>> = {
   BackfillProvideAdvisorySeed,
   ClearDefaultMentorshipFeedbackSeed,
   MigrateMentorAvailabilityToSlotsSeed,
-  BackfillSessionRequestStartAtSeed
+  BackfillSessionRequestStartAtSeed,
+  BackfillUserRewardLevelsSeed
 }
 
 async function runSeeders() {
@@ -88,7 +90,9 @@ async function runSeeders() {
       "BackfillProvideAdvisorySeed",
       "ClearDefaultMentorshipFeedbackSeed",
       "MigrateMentorAvailabilityToSlotsSeed",
-      "BackfillSessionRequestStartAtSeed"
+      "BackfillSessionRequestStartAtSeed",
+      // One-time backfill; run explicitly by name, not on a bare db:seed.
+      "BackfillUserRewardLevelsSeed"
     ]
 
     const seederNames =

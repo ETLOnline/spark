@@ -71,13 +71,14 @@ export default function TrustEngineCard({
     fetchData()
   }, [fetchData])
 
-  const minPoints = userLevel?.rewardLevel?.min_points ?? 0
-  const maxPoints = userLevel?.rewardLevel?.max_points ?? 0
-  const progressPercent = progressPercentHelper(
-    userRPPoints,
-    minPoints,
-    maxPoints
-  )
+  const rewardLevel = userLevel?.rewardLevel
+  const minPoints = rewardLevel?.min_points ?? 0
+  const maxPoints = rewardLevel?.max_points ?? 0
+  // Top level is open-ended (max_points = null): there is no "next level".
+  const isMaxLevel = !!rewardLevel && rewardLevel.max_points == null
+  const progressPercent = isMaxLevel
+    ? 100
+    : progressPercentHelper(userRPPoints, minPoints, maxPoints)
 
   const dashboardHref = isMyProfile
     ? "/profile/trust-engine"
@@ -185,7 +186,9 @@ export default function TrustEngineCard({
             Progress to Next Level
           </span>
           <span className="text-xs text-gray-600 dark:text-gray-400">
-            {userRPPoints.toLocaleString()} / {maxPoints.toLocaleString()} RP
+            {isMaxLevel
+              ? "Max level reached"
+              : `${userRPPoints.toLocaleString()} / ${maxPoints.toLocaleString()} RP`}
           </span>
         </div>
         <div className="flex h-3 gap-0.5 overflow-hidden rounded-full bg-card">

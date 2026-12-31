@@ -121,10 +121,16 @@ export default function TrustEngineScreen({
 
   const totalPages = Math.ceil(totalTransactions / PAGE_SIZE)
 
-  const minPoints = userLevel?.rewardLevel?.min_points ?? 0
-  const maxPoints = userLevel?.rewardLevel?.max_points ?? 0
-  const progressPercent = progressPercentHelper(rpPoints, minPoints, maxPoints)
-  const pointsNeeded = maxPoints > rpPoints ? maxPoints - rpPoints : 0
+  const rewardLevel = userLevel?.rewardLevel
+  const minPoints = rewardLevel?.min_points ?? 0
+  const maxPoints = rewardLevel?.max_points ?? 0
+  // Top level is open-ended (max_points = null): there is no "next level".
+  const isMaxLevel = !!rewardLevel && rewardLevel.max_points == null
+  const progressPercent = isMaxLevel
+    ? 100
+    : progressPercentHelper(rpPoints, minPoints, maxPoints)
+  const pointsNeeded =
+    !isMaxLevel && maxPoints > rpPoints ? maxPoints - rpPoints : 0
 
   if (isFlagLoading) {
     return (
@@ -202,6 +208,7 @@ export default function TrustEngineScreen({
                 levelId={userLevel?.rewardLevel?.id ?? 1}
                 progressPercent={progressPercent}
                 pointsNeeded={pointsNeeded}
+                isMaxLevel={isMaxLevel}
               />
             </div>
           </ScrollArea>

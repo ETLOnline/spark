@@ -64,13 +64,15 @@ async function layout({ children, params }: Props) {
           </div>
         </>
       ) : (
-        <PrivatePage
-          page="project"
-          pageHref={`${getSpaceBasePath(
-            currSpace.data?.channel?.channel_slug,
-            currSpace.data?.space_slug ?? ""
-          )}?page-type=project-management`}
-        />
+        <div className="md:col-span-12">
+          <PrivatePage
+            page="project"
+            pageHref={`${getSpaceBasePath(
+              currSpace.data?.channel?.channel_slug,
+              currSpace.data?.space_slug ?? ""
+            )}?page-type=project-management`}
+          />
+        </div>
       )}
     </div>
   )

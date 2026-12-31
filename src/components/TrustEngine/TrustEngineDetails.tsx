@@ -138,7 +138,9 @@ export function TrustEngineDetails({
                   <div className="flex items-center gap-2 mb-1">
                     <Badge>{item.name}</Badge>
                     <span className="text-xs">
-                      {item.min_points} - {item.max_points} RP
+                      {item.max_points != null
+                        ? `${item.min_points} - ${item.max_points - 1} RP`
+                        : `${item.min_points}+ RP`}
                     </span>
                   </div>
                   <p className="text-sm">{item.description}</p>
