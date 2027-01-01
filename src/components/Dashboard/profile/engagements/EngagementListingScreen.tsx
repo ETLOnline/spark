@@ -17,6 +17,7 @@ import { StatusPill } from "./StatusPill"
 import { EngagementDetail } from "./EngagementDetail"
 import { CompletionDialog } from "./CompletionDialog"
 import { FeedbackDialog } from "./FeedbackDialog"
+import MentorshipGuideDialog from "@/src/components/MentorshipGuide/MentorshipGuideDialog"
 import { useServerAction } from "@/src/hooks/useServerAction"
 import {
   ArchiveSpaceAction,
@@ -400,6 +401,11 @@ export function EngagementListingScreen() {
       </div>
 
       {/* ── Dialogs ── */}
+      {/* Mandatory guide on first visit; closes itself once acknowledged,
+          because the dialog updates authUser */}
+      <MentorshipGuideDialog
+        open={authUser?.profile?.mentorship_guide_acknowledged === false}
+      />
       {selected && (
         <>
           <CompletionDialog

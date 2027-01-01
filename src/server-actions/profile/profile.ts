@@ -77,6 +77,32 @@ export const SetProvideAdvisoryAction = CreateServerAction(
   }
 )
 
+/**
+ * Marks the Mentorship Guide as read for the signed-in user. The user comes
+ * from the session, never from the client.
+ */
+export const AcknowledgeMentorshipGuideAction = CreateServerAction(
+  true,
+  async () => {
+    try {
+      const authUser = await AuthUserAction()
+      if (!authUser) return { success: false, error: "Unauthorised" }
+
+      const updatedProfile = await updateUserProfile(authUser.unique_id, {
+        mentorship_guide_acknowledged: true
+      })
+      if (!updatedProfile) {
+        return { success: false, error: "Profile not found" }
+      }
+
+      return { success: true }
+    } catch (error) {
+      console.error("AcknowledgeMentorshipGuideAction error:", error)
+      return { success: false, error: "Failed to save acknowledgement" }
+    }
+  }
+)
+
 export const createUserProfileAction = CreateServerAction(
   true,
   async (profileData: InsertProfile) => {

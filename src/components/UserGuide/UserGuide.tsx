@@ -1,7 +1,8 @@
+import MentorshipGuideCard from "@/src/components/MentorshipGuide/MentorshipGuideCard"
 import { UserGuideVideoCard } from "./UserGuideVideoCard"
 import { USER_GUIDE_VIDEOS } from "./userGuideVideos"
 
-/** Full /user-guide page: every user guide video. */
+/** Full /user-guide page: the Mentorship Guide and every user guide video. */
 export default function UserGuide() {
   return (
     <div className="min-h-screen bg-gradient-to-br from-background to-primary/5 pt-32 pb-24 px-6">
@@ -20,6 +21,7 @@ export default function UserGuide() {
           {USER_GUIDE_VIDEOS.map((video, index) => (
             <UserGuideVideoCard key={index} video={video} />
           ))}
+          <MentorshipGuideCard />
         </div>
       </div>
     </div>
