@@ -533,6 +533,13 @@
       "when": 1797857958686,
       "tag": "0075_2026_12_21_175916__add_provide_advisory_column_in_profile_table",
       "breakpoints": true
+    },
+    {
+      "idx": 76,
+      "version": "7",
+      "when": 1798717854253,
+      "tag": "0076_2026_12_31_165052__mentorship_acknowledgment",
+      "breakpoints": true
     }
   ]
 }

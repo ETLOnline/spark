@@ -211,6 +211,10 @@ export const profileTable = pgTable("profile", {
   email: varchar("email"),
   verified: boolean("verified").notNull().default(false),
   coc_acknowledged: boolean("coc_acknowledged").notNull().default(false),
+  // True once the user has read and acknowledged the Mentorship Guide.
+  mentorship_guide_acknowledged: boolean("mentorship_guide_acknowledged")
+    .notNull()
+    .default(false),
   ...timestamps
 })
 

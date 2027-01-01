@@ -1,0 +1,1 @@
+ALTER TABLE "profile" ADD COLUMN "mentorship_guide_acknowledged" boolean DEFAULT false NOT NULL;

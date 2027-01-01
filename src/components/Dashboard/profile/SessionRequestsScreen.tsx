@@ -27,6 +27,7 @@ import {
 import { VerifiedBadge } from "@/src/components/ui/verified-badge"
 import AcceptSessionRequestDialog from "./AcceptSessionRequestDialog"
 import SuggestNewSlotDialog from "./SuggestNewSlotDialog"
+import MentorshipGuideDialog from "@/src/components/MentorshipGuide/MentorshipGuideDialog"
 import PaginationComponent from "@/src/components/common/Pagination"
 import type { PaginationType } from "@/src/components/common/types/pagination.type"
 import Link from "next/link"
@@ -111,6 +112,8 @@ export function SessionRequestsScreen({ mentorId }: Props) {
   const [selectedRequest, setSelectedRequest] =
     useState<SessionRequestWithMentee | null>(null)
   const [showWorkspaceDialog, setShowWorkspaceDialog] = useState(false)
+  // Mandatory guide, shown before the first accept (see handleAcceptClick)
+  const [showGuideDialog, setShowGuideDialog] = useState(false)
 
   // Suggest slot — separate dialog
   const [suggestDialogOpen, setSuggestDialogOpen] = useState(false)
@@ -181,6 +184,17 @@ export function SessionRequestsScreen({ mentorId }: Props) {
         description: res?.error ?? "Please try again.",
         duration: 3000
       })
+    }
+  }
+
+  // A mentor who hasn't acknowledged the Mentorship Guide reads it first; the
+  // accept flow then continues with the same request.
+  const handleAcceptClick = (request: SessionRequestWithMentee) => {
+    setSelectedRequest(request)
+    if (authUser?.profile && !authUser.profile.mentorship_guide_acknowledged) {
+      setShowGuideDialog(true)
+    } else {
+      setShowWorkspaceDialog(true)
     }
   }
 
@@ -340,10 +354,8 @@ export function SessionRequestsScreen({ mentorId }: Props) {
                     )}
                     <Button
                       size="sm"
-                      onClick={() => {
-                        setSelectedRequest(request)
-                        setShowWorkspaceDialog(true)
-                      }}
+                      disabled={!authUser}
+                      onClick={() => handleAcceptClick(request)}
                     >
                       Accept
                     </Button>
@@ -371,6 +383,13 @@ export function SessionRequestsScreen({ mentorId }: Props) {
         onSuggested={async () => {
           setSelectedRequest(null)
           await loadRequests()
+        }}
+      />
+      <MentorshipGuideDialog
+        open={showGuideDialog}
+        onAcknowledged={() => {
+          setShowGuideDialog(false)
+          setShowWorkspaceDialog(true)
         }}
       />
       <AcceptSessionRequestDialog

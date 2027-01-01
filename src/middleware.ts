@@ -53,7 +53,7 @@ export const config = {
     "/terms",
     "/privacy",
     "/code-of-conduct",
-    "/user-guide",
+    "/user-guide(.*)",
     "/email_preview(.*)",
     "/api-keys(.*)",
     "/api/app/(.*)",
