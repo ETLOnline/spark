@@ -92,8 +92,6 @@ export const SubmitProgramFeedbackAction = CreateServerAction(
       })
 
       try {
-        const content = "Submitted via FYP Program Feedback"
-
         // Student feedback goes only to space members who can submit as an
         // advisor (i.e. the advisor(s)); advisor feedback goes only to
         // members who can submit as a student.
@@ -118,7 +116,11 @@ export const SubmitProgramFeedbackAction = CreateServerAction(
 
         for (const recipientId of recipientIds) {
           await AddRecommendationAction({
-            content,
+            // FYP program feedback has no partner-directed comment field, so
+            // the mirrored recommendation is rating-only (empty content) —
+            // same as a rating-only mentorship recommendation. ProfileScreen
+            // hides empty content, so no predefined text or blank space shows.
+            content: "",
             rating: input.partner_rating,
             recommender_id: user.unique_id,
             receiver_id: recipientId,
