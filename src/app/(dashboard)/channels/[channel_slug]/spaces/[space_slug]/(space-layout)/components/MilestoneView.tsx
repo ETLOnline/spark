@@ -369,8 +369,10 @@ export function MilestoneView({
                           m.status ===
                             MilestoneStatus.COMPLETED_PENDING_VERIFICATION)
 
-                      const canViewArtifact =
-                        arts.length > 0 && m.status === MilestoneStatus.VERIFIED
+                      // Anyone who can't manage artifacts (e.g. the assigned
+                      // advisor) can still view them, so they can review
+                      // submissions before verifying the milestone.
+                      const canViewArtifact = arts.length > 0
 
                       return (
                         <td className="py-3 px-2 align-middle relative">
