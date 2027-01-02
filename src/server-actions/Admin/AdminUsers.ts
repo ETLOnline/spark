@@ -7,6 +7,11 @@ import {
   SetUserDisabled
 } from "@/src/db/data-access/admin/users/query"
 import { SelectUserByUniqueId } from "@/src/db/data-access/user/query"
+import {
+  getAllGlobalRoles,
+  replaceUserGlobalRole
+} from "@/src/db/data-access/roles/query"
+import pusherServer from "@/src/services/realtime/pusherServer"
 import { CreateServerAction } from ".."
 import { AuthUserAction } from "../User/AuthUserAction"
 import { isSuperAdmin } from "@/src/utils/helpers"
@@ -139,6 +144,64 @@ export const SetUserDisabledAction = CreateServerAction(
       return {
         success: false,
         error: error.message || "Failed to update user"
+      }
+    }
+  }
+)
+
+// Global roles (personas) a super admin can assign from the Users table
+export const GetAssignableGlobalRolesAction = CreateServerAction(
+  true,
+  async () => {
+    try {
+      await getSuperAdmin()
+      const roles = await getAllGlobalRoles()
+      return {
+        success: true,
+        data: roles
+          .map((role) => ({ id: role.id, name: role.name }))
+          .sort((a, b) => a.name.localeCompare(b.name))
+      }
+    } catch (error: any) {
+      console.error("Error in GetAssignableGlobalRolesAction:", error)
+      return {
+        success: false,
+        error: error.message || "Failed to fetch roles"
+      }
+    }
+  }
+)
+
+// Replaces a user's global role (persona) with another one. SYSTEM (super
+// admin) and scoped (community/channel/space) roles are kept. Permissions are
+// read live from user_roles, so the new role applies everywhere at once; the
+// "update-role" event makes the user's open session reload its permissions.
+export const ChangeUserGlobalRoleAction = CreateServerAction(
+  true,
+  async (userId: string, roleId: number) => {
+    try {
+      await getSuperAdmin()
+
+      const user = await SelectUserByUniqueId(userId)
+      if (!user) throw new Error("User not found")
+
+      const role = (await getAllGlobalRoles()).find((r) => r.id === roleId)
+      if (!role) throw new Error("Role not found")
+
+      await replaceUserGlobalRole(role.id, userId)
+
+      await pusherServer
+        .trigger(`user-${userId}`, "update-role", { roleId: role.id })
+        .catch((error) =>
+          console.error("Failed to notify user of role change:", error)
+        )
+
+      return { success: true, data: { id: role.id, name: role.name } }
+    } catch (error: any) {
+      console.error("Error in ChangeUserGlobalRoleAction:", error)
+      return {
+        success: false,
+        error: error.message || "Failed to change role"
       }
     }
   }
