@@ -111,6 +111,11 @@ const templatesToSeed: NewEmailTemplate[] = [
     body: loadTemplate("session_request_response.html")
   },
   {
+    name: NotificationEvent.SESSION_REMINDER,
+    subject: "Reminder: {{sessionTitle}} starts in {{startsIn}}",
+    body: loadTemplate("session_reminder.html")
+  },
+  {
     name: NotificationEvent.IDENTITY_VERIFICATION_OTP,
     subject: "Your Spark verification code",
     body: loadTemplate("identity_verification_otp.html")

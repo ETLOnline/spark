@@ -111,6 +111,11 @@ const emailTemplates = [
     file: "session_request_response.html"
   },
   {
+    value: "session_reminder",
+    label: "Session Reminder (15 min before)",
+    file: "session_reminder.html"
+  },
+  {
     value: "advisor_request_accepted",
     label: "Advisor Request Accepted Email",
     file: "advisor_request_accepted.html"
