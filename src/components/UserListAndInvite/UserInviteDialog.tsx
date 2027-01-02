@@ -71,15 +71,18 @@ export function InviteUserDialog({
   const [emailInput, setEmailInput] = useState("")
   const [emailList, setEmailList] = useState<string[]>([])
   const [emailError, setEmailError] = useState<string | null>(null)
-  const [isSending, setIsSending] = useState(false);
-  const [sentInviteLink, setSentInviteLink] = useState<string | null>(null);
+  const [isSending, setIsSending] = useState(false)
+  const [sentInviteLink, setSentInviteLink] = useState<string | null>(null)
   const [inviteMessage, setInviteMessage] = useState(
     `Join our ${entityType} on our platform!`
   )
   const [copied, setCopied] = useState(false)
   const [selectedType, setSelectedType] = useState(type[0])
   const [inviteLink, setInviteLink] = useState("")
-  const typeForMapping = entityType.toUpperCase() as "SPACE" | "CHANNEL" | "COMMUNITY";
+  const typeForMapping = entityType.toUpperCase() as
+    | "SPACE"
+    | "CHANNEL"
+    | "COMMUNITY"
 
   const { permissionChecker } = usePermissionChecker(
     "scoped",
@@ -92,7 +95,7 @@ export function InviteUserDialog({
 
   const allowedTypes = canEmailInviteUser
     ? type
-    : type.filter(t => t === "link");
+    : type.filter((t) => t === "link")
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -126,9 +129,9 @@ export function InviteUserDialog({
 
   useEffect(() => {
     if (!open) {
-      setSentInviteLink(null);
+      setSentInviteLink(null)
     }
-  }, [open]);
+  }, [open])
 
   // Add email to list
   const addEmail = () => {
@@ -164,22 +167,28 @@ export function InviteUserDialog({
     setTimeout(() => setCopied(false), 2000)
   }
   const copyEmailInviteLink = () => {
-    if (!sentInviteLink) return;
-    navigator.clipboard.writeText(sentInviteLink);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    if (!sentInviteLink) return
+    navigator.clipboard.writeText(sentInviteLink)
+    setCopied(true)
+    setTimeout(() => setCopied(false), 2000)
   }
   useEffect(() => {
     const fetchRoles = async () => {
       if (!open) return
 
-      const typeMapping: Record<string, "CHANNEL" | "SPACE" | "PROJECT" | "COMMUNITY"> = {
+      const typeMapping: Record<
+        string,
+        "CHANNEL" | "SPACE" | "PROJECT" | "COMMUNITY"
+      > = {
         community: "COMMUNITY",
         space: "SPACE",
         channel: "CHANNEL"
       }
 
-      const response = await getRoleByEntityTypeAndIdAction(typeMapping[entityType], entity.id)
+      const response = await getRoleByEntityTypeAndIdAction(
+        typeMapping[entityType],
+        entity.id
+      )
 
       if (response.success && response.data) {
         setRoles(response.data)
@@ -192,7 +201,6 @@ export function InviteUserDialog({
     fetchRoles()
   }, [open, entity.id, entityType])
 
-
   const sendInvitations = async () => {
     if (emailList.length === 0) {
       toast({
@@ -204,7 +212,7 @@ export function InviteUserDialog({
       return
     }
     // Find the full role object to get the ID
-    const roleObject = roles.find(r => r.name === selectedRole)
+    const roleObject = roles.find((r) => r.name === selectedRole)
 
     if (!roleObject) {
       toast({
@@ -214,7 +222,7 @@ export function InviteUserDialog({
       })
       return
     }
-    setIsSending(true);
+    setIsSending(true)
 
     try {
       const response = await SendInvitationsAction({
@@ -222,7 +230,7 @@ export function InviteUserDialog({
         role_offer_id: roleObject.id,
         roleName: roleObject.name,
         entityType: entityType,
-        entityId: entity.id,
+        entityId: entity.id
       })
 
       if (response.success) {
@@ -234,7 +242,7 @@ export function InviteUserDialog({
 
         setEmailList([])
         if (response.data?.inviteUrl) {
-          setSentInviteLink(response.data.inviteUrl);
+          setSentInviteLink(response.data.inviteUrl)
         }
       } else {
         toast({
@@ -247,12 +255,13 @@ export function InviteUserDialog({
     } catch (error: any) {
       toast({
         title: "System Error",
-        description: "An unexpected error occurred while processing invitations.",
+        description:
+          "An unexpected error occurred while processing invitations.",
         variant: "destructive",
         duration: 3000
       })
     } finally {
-      setIsSending(false);
+      setIsSending(false)
     }
   }
 
@@ -268,7 +277,7 @@ export function InviteUserDialog({
           <DialogDescription>
             Invite users to join your{" "}
             {entityType === "space" ? "space" : "channel"} via{" "}
-            {type.length > 1 ? type.join(", ") : type[0]} .
+            {type.join(" or ")}.
           </DialogDescription>
         </DialogHeader>
 
@@ -358,11 +367,13 @@ export function InviteUserDialog({
           </TabsContent>
 
           <TabsContent value="email" className="space-y-4 py-4">
-
-            {sentInviteLink ?
+            {sentInviteLink ? (
               <>
                 <div className="text-center space-y-4">
-                  <h3 className="text-lg font-medium">Invitations sent! You can also share this direct link</h3>
+                  <h3 className="text-lg font-medium">
+                    <span className="font-bold">Invitations sent!</span> You can
+                    also share this direct link
+                  </h3>
                 </div>
 
                 <div className="flex gap-2">
@@ -377,7 +388,7 @@ export function InviteUserDialog({
                   </Button>
                 </div>
               </>
-              :
+            ) : (
               <>
                 <div className="flex gap-2">
                   <div className="relative flex-1">
@@ -404,7 +415,9 @@ export function InviteUserDialog({
                   </Button>
                 </div>
                 {emailError && (
-                  <p className="text-xs font-medium text-destructive">{emailError}</p>
+                  <p className="text-xs font-medium text-destructive">
+                    {emailError}
+                  </p>
                 )}
                 {emailList.length > 0 && (
                   <div className="space-y-2 max-h-[200px] overflow-y-auto">
@@ -461,8 +474,7 @@ export function InviteUserDialog({
                   </p>
                 </div>
               </>
-            }
-
+            )}
           </TabsContent>
 
           <TabsContent value="link" className="space-y-4 py-4">

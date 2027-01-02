@@ -42,6 +42,8 @@ export type taskQueryFilters = {
   status?: string[]
   parent_id?: string
   excludedTypes?: string[]
+  // Search across backlog and every sprint (e.g. Epic/Feature parent lookup)
+  ignoreSprint?: boolean
 }
 
 export type SprintTaskCountFilters = {
@@ -95,7 +97,9 @@ export async function GetTasks(filters?: taskQueryFilters) {
         whereClauses.push(eq(taskTable.project_id, filters.project_id))
       }
 
-      if (filters.sprint_ids) {
+      if (filters.ignoreSprint) {
+        // no sprint/backlog restriction
+      } else if (filters.sprint_ids) {
         whereClauses.push(inArray(taskTable.sprint_id, filters.sprint_ids))
       } else if (filters.sprint_id) {
         whereClauses.push(eq(taskTable.sprint_id, filters.sprint_id))

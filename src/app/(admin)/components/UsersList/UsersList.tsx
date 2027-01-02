@@ -57,6 +57,7 @@ import {
 } from "./usersListData"
 import { downloadCsv } from "../analytics/csv"
 import { UsersFilters } from "./UsersFilters"
+import { ChangeRoleDialog } from "./ChangeRoleDialog"
 
 const PAGE_SIZE = 10
 
@@ -95,6 +96,11 @@ export function UsersList({ role, incompletePersona }: UsersListProps) {
   const [debouncedSearch] = useDebounce(search, 400)
   const [page, setPage] = useState(1)
   const [userToToggle, setUserToToggle] = useState<UsersListUser | null>(null)
+  const [userToChangeRole, setUserToChangeRole] =
+    useState<UsersListUser | null>(null)
+  // bumped after a role change to refetch the page (the row may leave the
+  // selected role's list)
+  const [refreshKey, setRefreshKey] = useState(0)
 
   const [loading, , , getUsers] = useServerAction(GetAdminUsersAction)
   const [toggling, , , setUserDisabled] = useServerAction(SetUserDisabledAction)
@@ -124,7 +130,7 @@ export function UsersList({ role, incompletePersona }: UsersListProps) {
       }
     }
     fetchUsers()
-  }, [role, incompletePersona, filters, debouncedSearch, page])
+  }, [role, incompletePersona, filters, debouncedSearch, page, refreshKey])
 
   const exportCsv = async () => {
     const res = await getUsersForExport({
@@ -255,7 +261,7 @@ export function UsersList({ role, incompletePersona }: UsersListProps) {
                 <TableHead>Last active</TableHead>
                 <TableHead>Verification</TableHead>
                 <TableHead>LinkedIn</TableHead>
-                <TableHead className="text-right">Actions</TableHead>
+                <TableHead className="text-center">Actions</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -349,20 +355,30 @@ export function UsersList({ role, incompletePersona }: UsersListProps) {
                           </span>
                         )}
                       </TableCell>
-                      <TableCell className="text-right">
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          className={
-                            user.disabled
-                              ? undefined
-                              : "text-destructive hover:text-destructive"
-                          }
-                          onClick={() => setUserToToggle(user)}
-                        >
-                          {user.disabled ? "Enable" : "Disable"}
-                        </Button>
+                      <TableCell className="text-center">
+                        <div className="flex justify-center gap-2">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setUserToChangeRole(user)}
+                          >
+                            Change role
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className={
+                              user.disabled
+                                ? undefined
+                                : "text-destructive hover:text-destructive"
+                            }
+                            onClick={() => setUserToToggle(user)}
+                          >
+                            {user.disabled ? "Enable" : "Disable"}
+                          </Button>
+                        </div>
                       </TableCell>
                     </TableRow>
                   )
@@ -394,6 +410,12 @@ export function UsersList({ role, incompletePersona }: UsersListProps) {
           )}
         </div>
       </CardContent>
+
+      <ChangeRoleDialog
+        user={userToChangeRole}
+        onClose={() => setUserToChangeRole(null)}
+        onRoleChanged={() => setRefreshKey((k) => k + 1)}
+      />
 
       {/* Disable / enable confirmation */}
       <AlertDialog

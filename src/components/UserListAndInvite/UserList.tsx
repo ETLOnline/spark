@@ -90,13 +90,16 @@ interface Props {
   entity: SelectChannel | SelectSpace | CommunityDetailData
   userList: SelectChannelUser[] | SelectSpaceUser[] | SelectCommunityUser[]
   scopedRoles: SelectRole[]
+  // Space's assigned FYP advisor (accepted the advisory request), if any
+  advisorId?: string | null
 }
 
 export default function ChannelUserList({
   entity,
   userList,
   entityType,
-  scopedRoles
+  scopedRoles,
+  advisorId
 }: Props) {
   const [isInviteDialogOpen, setIsInviteDialogOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState("")
@@ -594,6 +597,14 @@ export default function ChannelUserList({
                           className="text-[9px] sm:text-[10px]"
                         >
                           Creator
+                        </Badge>
+                      )}
+                      {advisorId && advisorId === user.unique_id && (
+                        <Badge
+                          variant="outline"
+                          className="text-[9px] sm:text-[10px] border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                        >
+                          Advisor
                         </Badge>
                       )}
                     </div>

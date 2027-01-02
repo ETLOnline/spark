@@ -286,7 +286,7 @@ export const onboardingRewardData = [
     color: "bg-purple-50"
   },
   {
-    action: "Complete a Milestone",
+    action: "Complete a Task",
     reward: "+150 RP + 50 SC",
     color: "bg-yellow-50"
   },
@@ -456,6 +456,9 @@ export const DAY_HEADERS = DAYS.map((d) => d.slice(0, 3))
 
 /** Fallback zone for any user/mentor who hasn't set profile.timezone yet — matches the schema column default. */
 export const DEFAULT_TIMEZONE = "Asia/Karachi"
+
+/** Session reminder email is sent this many minutes before a session starts (cron runs at the same interval). */
+export const SESSION_REMINDER_MINUTES_BEFORE = 15
 
 /** Max size (in bytes) for an advisor request's proposal file. */
 export const ADVISOR_REQUEST_PROPOSAL_MAX_FILE_SIZE = 50 * 1024 * 1024

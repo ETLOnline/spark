@@ -27,7 +27,8 @@ import { PaginationType } from "@/src/components/common/types/pagination.type"
 import {
   createScopedChannelRolesAndAssignAdmin,
   deleteUserRole,
-  getAndAssignViewerRoles
+  getAndAssignViewerRoles,
+  type EntityType
 } from "@/src/db/data-access/roles/query"
 import { GetUserPermissionsParsedAction } from "../UserRoles/UserRole"
 import { PermissionChecker } from "@/src/lib/PermissionCheker"
@@ -220,7 +221,11 @@ export const GetChannelByIdAction = CreateServerAction(
 
 export const AttachChannelUserAction = CreateServerAction(
   true,
-  async (channelId: string, userId: string) => {
+  async (
+    channelId: string,
+    userId: string,
+    role: EntityType = "channel_viewer"
+  ) => {
     try {
       const channel = await GetChannelById(channelId)
 
@@ -229,7 +234,7 @@ export const AttachChannelUserAction = CreateServerAction(
       }
 
       const [channelViewerRole, communityViewerRole] = await Promise.all([
-        getAndAssignViewerRoles(userId, "channel_viewer", channelId),
+        getAndAssignViewerRoles(userId, role, channelId),
         getAndAssignViewerRoles(
           userId,
           "community_viewer",

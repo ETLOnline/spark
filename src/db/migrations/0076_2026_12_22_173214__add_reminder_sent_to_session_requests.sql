@@ -1,0 +1,1 @@
+ALTER TABLE "session_requests" ADD COLUMN "reminder_sent" boolean DEFAULT false NOT NULL;
