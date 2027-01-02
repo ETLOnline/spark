@@ -10,6 +10,7 @@ import { RANKING_LIMIT } from "../constants"
 import { permissions } from "@/src/utils/constants"
 import {
   sessionGroupsSql,
+  sessionGroupStatusSql,
   sessionRowInCompletedGroupSql
 } from "../../mentor/query"
 
@@ -74,9 +75,11 @@ export async function GetMentorSessionTotalsRaw(): Promise<RawSessionsRow> {
   const rows = await db.execute(sql`
     select
       count(*) as total,
-      count(*) filter (where g.is_rejected) as rejected,
-      count(*) filter (where not g.is_rejected and g.is_completed) as completed,
-      count(*) filter (where not g.is_rejected and not g.is_completed) as pending
+      count(*) filter (where (${sessionGroupStatusSql}) = 'rejected') as rejected,
+      count(*) filter (where (${sessionGroupStatusSql}) = 'completed') as completed,
+      count(*) filter (where (${sessionGroupStatusSql}) = 'upcoming') as upcoming,
+      count(*) filter (where (${sessionGroupStatusSql}) = 'overdue') as overdue,
+      count(*) filter (where (${sessionGroupStatusSql}) = 'pending') as pending
     from ${sessionGroupsSql()} g
   `)
   return rows[0] as unknown as RawSessionsRow
