@@ -15,7 +15,7 @@ const FEATURED_ACTIVITIES: { type: ActivityTypes; label: string }[] = [
   { type: ActivityTypes.ProfileComplete, label: "Complete Your Profile" },
   { type: ActivityTypes.SocialPost, label: "Share Your First Post" },
   { type: ActivityTypes.PeerReview, label: "Help Another Member" },
-  { type: ActivityTypes.MilestoneApproval, label: "Complete a Milestone" },
+  { type: ActivityTypes.MilestoneApproval, label: "Complete a Task" },
   {
     type: ActivityTypes.TaskCompletionVerification,
     label: "Get Task Verified"
@@ -97,8 +97,8 @@ export function TrustEngineDetails({
                 Spark Credits (SC)
               </h4>
               <p className="text-sm">
-                Earned through milestones and achievements. Spend them on
-                premium courses and mentorship.
+                Earned by completing activities and contributing to the Spark
+                community, encouraging user engagement and participation.
               </p>
             </div>
           </div>
