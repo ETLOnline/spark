@@ -159,16 +159,16 @@ const InviteScreen = ({ entityType, entity, inviteKey }: Props) => {
   const handleJoin = async () => {
     if (isLoading) return
     setIsLoading(true)
-    const roleSlug = inviteKey ? invitationData.role.slug : ""
+    const roleSlug = inviteKey ? invitationData.role.slug : undefined
 
     if (authUser?.unique_id && entity.id) {
       try {
         if (isEntityCommunity(entity)) {
           await attachCommunityUser(entity.id, authUser.unique_id, roleSlug)
         } else if (isEntityChannel(entity)) {
-          await attachChannelUser(entity.id, authUser.unique_id)
+          await attachChannelUser(entity.id, authUser.unique_id, roleSlug)
         } else if (isEntitySpace(entity)) {
-          await attachSpaceUser(entity.id, authUser.unique_id)
+          await attachSpaceUser(entity.id, authUser.unique_id, roleSlug)
         }
 
         if (inviteKey) {
@@ -215,7 +215,7 @@ const InviteScreen = ({ entityType, entity, inviteKey }: Props) => {
           </div>
           <CardTitle className="text-xl">{title}</CardTitle>
           <CardDescription>{description}</CardDescription>
-          {(isVerifying || verificationFailed) && (
+          {verificationFailed && (
             <CardDescription className="text-center p-4 text-destructive font-bold">
               Invalid invitation, you were not invited with this email
             </CardDescription>
