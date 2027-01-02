@@ -39,8 +39,8 @@ const isMentorUser = (userIdColumn: SQL) => sql`
 /**
  * total/active/verified describe MENTOR USERS (see isMentorUser above), not
  * sessions. `active` = profile.is_mentor_active, which has NO recency logic
- * — it's true once title+company are filled and the mentor has EVER added
- * >=1 availability slot, with no date check, so a mentor dormant for a year
+ * — it's true once the mentor has EVER added >=1 availability slot (profile
+ * fields aren't required), with no date check, so a mentor dormant for a year
  * can still read as "active" here.
  */
 export async function GetMentorTotalsRaw(): Promise<RawMentorTotalsRow> {

@@ -52,14 +52,18 @@ import {
   SessionListStatusFilter
 } from "@/src/types/Mentorship/Mentorship"
 
+/**
+ * A mentor is listed on Find a Mentor (is_mentor_active) as soon as they have
+ * at least one availability slot. Profile fields such as professional_title
+ * and company are optional for listing — e.g. a user who onboarded as a
+ * student and was later given the mentor role may never have filled them in.
+ */
 export async function RecalculateMentorActiveStatus(mentorId: string) {
   await db
     .update(profileTable)
     .set({
       is_mentor_active: sql`
-        (${profileTable.professional_title} is not null and trim(${profileTable.professional_title}) <> '')
-        and (${profileTable.company} is not null and trim(${profileTable.company}) <> '')
-        and exists (
+        exists (
           select 1 from ${mentorAvailabilitySlotsTable}
           where ${mentorAvailabilitySlotsTable.mentor_id} = ${profileTable.user_id}
         )
